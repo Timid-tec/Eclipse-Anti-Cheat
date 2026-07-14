@@ -5,6 +5,7 @@
 #include <sdktools>
 #include <sdktools_trace>
 #include <sdktools_hooks>
+#include <sdkhooks>
 #include <entity_prop_stocks>
 #include <cstrike>
 #include <banning>
@@ -17,7 +18,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 	return APLRes_Success;
 }
 
-#define PLUGIN_VERSION "4.1.0"
+#define PLUGIN_VERSION "4.2.0"
 #define CHAT_PREFIX "\x08[\x04Eclipse\x08]"
 #define DEBUG_LEVEL_DETECTIONS 1
 #define DEBUG_LEVEL_VERBOSE 2
@@ -32,6 +33,14 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 #define INTERP_QUERY_MASK_UPDATERATE (1 << 3)
 #define INTERP_QUERY_MASK_ALL (INTERP_QUERY_MASK_INTERPOLATE | INTERP_QUERY_MASK_INTERP | INTERP_QUERY_MASK_RATIO | INTERP_QUERY_MASK_UPDATERATE)
 #define CLIENT_CVAR_QUERY_COUNT 11
+#define FORENSIC_TRACE_HISTORY 10
+#define FORENSIC_ENTITY_LIMIT 2049
+#define FORENSIC_BEAM_MATERIAL "materials/sprites/laserbeam.vmt"
+#define EF_BONEMERGE 0x001
+#define EF_NOSHADOW 0x010
+#define EF_NORECEIVESHADOW 0x040
+#define EF_BONEMERGE_FASTCULL 0x080
+#define EF_PARENT_ANIMATES 0x200
 
 // Detector design reference: Little Anti-Cheat v1.7.4_3 by J_Tanzanite.
 // https://github.com/J-Tanzanite/Little-Anti-Cheat/releases/tag/v1.7.4_3
@@ -79,6 +88,11 @@ ConVar g_CvarKickThreshold = null;
 ConVar g_CvarBanThreshold = null;
 ConVar g_CvarRenameGotv = null;
 ConVar g_CvarGotvName = null;
+ConVar g_CvarForensicsEnable = null;
+ConVar g_CvarForensicsMaxAngle = null;
+ConVar g_CvarForensicsMaxDistance = null;
+ConVar g_CvarForensicsTraceLifetime = null;
+ConVar g_CvarForensicsBeamWidth = null;
 
 ConVar g_CvarDetectInvalidAngles = null;
 ConVar g_CvarInvalidAngleScore = null;
@@ -188,6 +202,7 @@ bool g_DetectTrigger = true;
 bool g_DetectBhopMacro = true;
 bool g_DetectFastDuck = true;
 bool g_DetectClientCvars = true;
+bool g_ForensicsGloballyEnabled = true;
 Handle g_InterpAuditTimer = null;
 float g_InterpAuditTimerInterval = 0.0;
 bool g_InterpAuditTimerEnabled = false;
@@ -200,6 +215,9 @@ Handle g_DebugHudSyncPrimary = null;
 Handle g_DebugHudSyncSecondary = null;
 Handle g_DebugHudSyncPrimaryShadow = null;
 Handle g_DebugHudSyncSecondaryShadow = null;
+Handle g_ForensicHudSync = null;
+Handle g_ForensicHudSyncShadow = null;
+int g_ForensicBeamModel = 0;
 
 float g_SuspicionScore[MAXPLAYERS + 1];
 float g_LastScoreUpdate[MAXPLAYERS + 1];
@@ -234,6 +252,10 @@ float g_LastInvalidAnglesTime[MAXPLAYERS + 1];
 float g_LastFastDuckTime[MAXPLAYERS + 1];
 float g_LastClientCvarInvalidTime[MAXPLAYERS + 1];
 float g_LastAdminNoticeTime[MAXPLAYERS + 1];
+float g_ForensicTraceStart[MAXPLAYERS + 1][FORENSIC_TRACE_HISTORY][3];
+float g_ForensicTraceEnd[MAXPLAYERS + 1][FORENSIC_TRACE_HISTORY][3];
+float g_ForensicTraceTime[MAXPLAYERS + 1][FORENSIC_TRACE_HISTORY];
+float g_LastForensicHurtTime[MAXPLAYERS + 1];
 
 int g_LastButtons[MAXPLAYERS + 1];
 int g_CurrentCrosshairTarget[MAXPLAYERS + 1];
@@ -255,12 +277,26 @@ int g_TriggerChain[MAXPLAYERS + 1];
 int g_BhopPerfectStreak[MAXPLAYERS + 1];
 int g_ClientCvarQueryIndex[MAXPLAYERS + 1];
 int g_ClientCvarInvalidChain[MAXPLAYERS + 1];
+int g_ForensicTraceNext[MAXPLAYERS + 1];
+int g_ForensicTraceVictim[MAXPLAYERS + 1][FORENSIC_TRACE_HISTORY];
+int g_ForensicTraceHitgroup[MAXPLAYERS + 1][FORENSIC_TRACE_HISTORY];
+int g_ForensicTraceDamage[MAXPLAYERS + 1][FORENSIC_TRACE_HISTORY];
+int g_LastForensicHurtVictim[MAXPLAYERS + 1];
+int g_LastForensicHurtHitgroup[MAXPLAYERS + 1];
+int g_LastForensicHurtDamage[MAXPLAYERS + 1];
+int g_ForensicGlowEntityRef[MAXPLAYERS + 1];
+int g_ForensicGlowSuspectUserId[MAXPLAYERS + 1];
+int g_ForensicGlowTargetUserId[MAXPLAYERS + 1];
+int g_ForensicGlowOwnerUserId[FORENSIC_ENTITY_LIMIT];
 
 bool g_HasLastAngles[MAXPLAYERS + 1];
 bool g_WasOnGround[MAXPLAYERS + 1];
 bool g_ActionTaken[MAXPLAYERS + 1];
 bool g_PendingAutoShoot[MAXPLAYERS + 1];
 bool g_ClientInterpolateEnabled[MAXPLAYERS + 1];
+bool g_ForensicTraceHit[MAXPLAYERS + 1][FORENSIC_TRACE_HISTORY];
+bool g_ForensicsEnabled[MAXPLAYERS + 1];
+bool g_ForensicHudVisible[MAXPLAYERS + 1];
 
 char g_LastDetector[MAXPLAYERS + 1][32];
 char g_LastDetectionDetail[MAXPLAYERS + 1][192];
@@ -285,6 +321,11 @@ public void OnPluginStart()
 	g_CvarBanThreshold = CreateConVar("sm_eclipse_ban_threshold", "0.0", "Suspicion score required before Eclipse permanently bans a player. 0 disables banning.", FCVAR_NONE, true, 0.0, true, 1000.0);
 	g_CvarRenameGotv = CreateConVar("sm_eclipse_rename_gotv", "1", "Rename CS:GO GOTV to the configured Eclipse name.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarGotvName = CreateConVar("sm_eclipse_gotv_name", "eclipse-tv", "Display name enforced on the tv_name cvar when GOTV rename is enabled.", FCVAR_NONE);
+	g_CvarForensicsEnable = CreateConVar("sm_eclipse_forensics_enable", "1", "Enable authorized spectator-only forensic overlays.", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_CvarForensicsMaxAngle = CreateConVar("sm_eclipse_forensics_max_angle", "25.0", "Maximum aim error in degrees for the nearest forensic target outline.", FCVAR_NONE, true, 1.0, true, 90.0);
+	g_CvarForensicsMaxDistance = CreateConVar("sm_eclipse_forensics_max_distance", "6000.0", "Maximum distance for forensic target outlines and aim rays.", FCVAR_NONE, true, 100.0, true, 20000.0);
+	g_CvarForensicsTraceLifetime = CreateConVar("sm_eclipse_forensics_trace_lifetime", "1.50", "Seconds recent bullet traces remain in an authorized spectator's overlay.", FCVAR_NONE, true, 0.5, true, 5.0);
+	g_CvarForensicsBeamWidth = CreateConVar("sm_eclipse_forensics_beam_width", "0.80", "Width of client-only forensic beams.", FCVAR_NONE, true, 0.1, true, 5.0);
 
 	g_CvarDetectInvalidAngles = CreateConVar("sm_eclipse_detect_invalid_angles", "1", "Detect impossible pitch/roll values often used by anti-aim cheats.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarInvalidAngleScore = CreateConVar("sm_eclipse_invalid_angle_score", "45.0", "Score added for an impossible eye-angle packet.", FCVAR_NONE, true, 0.0, true, 1000.0);
@@ -369,6 +410,8 @@ public void OnPluginStart()
 	HookEvent("player_spawn", Event_PlayerSpawn, EventHookMode_Post);
 	HookEvent("player_death", Event_PlayerDeath, EventHookMode_Post);
 	HookEvent("weapon_fire", Event_WeaponFire, EventHookMode_Post);
+	HookEvent("bullet_impact", Event_BulletImpact, EventHookMode_Post);
+	HookEvent("player_hurt", Event_PlayerHurt, EventHookMode_Post);
 
 	RegAdminCmd("sm_eclipse_status", Command_Status, ADMFLAG_GENERIC, "Show Eclipse status for yourself or a target.");
 	RegAdminCmd("sm_eclipse_reset", Command_Reset, ADMFLAG_ROOT, "Reset Eclipse score and transient state for a target.");
@@ -376,6 +419,7 @@ public void OnPluginStart()
 	RegAdminCmd("sm_eclipse", Command_DebugMenu, ADMFLAG_GENERIC, "Open the Eclipse admin debug menu.");
 	RegAdminCmd("sm_eclipse_menu", Command_DebugMenu, ADMFLAG_GENERIC, "Open the Eclipse admin debug menu.");
 	RegAdminCmd("sm_eclipse_spechud", Command_SpectatorHud, ADMFLAG_GENERIC, "Toggle the Eclipse spectator debug HUD for yourself.");
+	RegAdminCmd("sm_eclipse_forensics", Command_Forensics, ADMFLAG_BAN, "Toggle authorized spectator-only outlines, hitbox guides, and bullet traces.");
 
 	HookCoreConVars();
 	HookSettingsConVars();
@@ -387,6 +431,8 @@ public void OnPluginStart()
 	g_DebugHudSyncSecondary = CreateHudSynchronizer();
 	g_DebugHudSyncPrimaryShadow = CreateHudSynchronizer();
 	g_DebugHudSyncSecondaryShadow = CreateHudSynchronizer();
+	g_ForensicHudSync = CreateHudSynchronizer();
+	g_ForensicHudSyncShadow = CreateHudSynchronizer();
 	g_DebugHudTimer = CreateTimer(0.50, Timer_DebugSpectatorHud, _, TIMER_REPEAT);
 
 	for (int client = 1; client <= MaxClients; client++)
@@ -395,6 +441,7 @@ public void OnPluginStart()
 		{
 			ResetClientState(client, true);
 			g_SpectatorHudEnabled[client] = true;
+			g_ForensicsEnabled[client] = true;
 		}
 	}
 }
@@ -407,18 +454,21 @@ public void OnConfigsExecuted()
 
 public void OnMapStart()
 {
+	g_ForensicBeamModel = PrecacheModel(FORENSIC_BEAM_MATERIAL, true);
 	RefreshSettings();
 	ResetAllClients(true);
 }
 
 public void OnMapEnd()
 {
+	RemoveAllForensicGlows();
 	StopInterpAuditTimer();
 	StopClientCvarAuditTimer();
 }
 
 public void OnPluginEnd()
 {
+	RemoveAllForensicGlows();
 	StopInterpAuditTimer();
 	StopClientCvarAuditTimer();
 
@@ -447,6 +497,16 @@ public void OnPluginEnd()
 	{
 		delete g_DebugHudSyncSecondaryShadow;
 		g_DebugHudSyncSecondaryShadow = null;
+	}
+	if (g_ForensicHudSync != null)
+	{
+		delete g_ForensicHudSync;
+		g_ForensicHudSync = null;
+	}
+	if (g_ForensicHudSyncShadow != null)
+	{
+		delete g_ForensicHudSyncShadow;
+		g_ForensicHudSyncShadow = null;
 	}
 }
 
@@ -481,6 +541,8 @@ public void OnClientPutInServer(int client)
 	g_DebugSelectedUserId[client] = 0;
 	g_SpectatorHudEnabled[client] = true;
 	g_SpectatorHudVisible[client] = false;
+	g_ForensicsEnabled[client] = true;
+	g_ForensicHudVisible[client] = false;
 
 	if (IsTrackedPlayer(client))
 	{
@@ -491,8 +553,14 @@ public void OnClientPutInServer(int client)
 public void OnClientDisconnect(int client)
 {
 	int userId = GetClientUserId(client);
+	RemoveForensicGlow(client);
 	for (int admin = 1; admin <= MaxClients; admin++)
 	{
+		if (g_ForensicGlowSuspectUserId[admin] == userId || g_ForensicGlowTargetUserId[admin] == userId)
+		{
+			RemoveForensicGlow(admin);
+		}
+
 		if (g_DebugWatchUserId[admin] != userId)
 		{
 			continue;
@@ -510,6 +578,26 @@ public void OnClientDisconnect(int client)
 	g_DebugSelectedUserId[client] = 0;
 	g_SpectatorHudEnabled[client] = true;
 	g_SpectatorHudVisible[client] = false;
+	g_ForensicsEnabled[client] = true;
+	g_ForensicHudVisible[client] = false;
+}
+
+public void OnEntityDestroyed(int entity)
+{
+	if (entity <= MaxClients || entity >= FORENSIC_ENTITY_LIMIT)
+	{
+		return;
+	}
+
+	int ownerUserId = g_ForensicGlowOwnerUserId[entity];
+	g_ForensicGlowOwnerUserId[entity] = 0;
+	int owner = GetClientOfUserId(ownerUserId);
+	if (owner > 0)
+	{
+		g_ForensicGlowEntityRef[owner] = 0;
+		g_ForensicGlowSuspectUserId[owner] = 0;
+		g_ForensicGlowTargetUserId[owner] = 0;
+	}
 }
 
 public void Event_PlayerSpawn(Event event, const char[] name, bool dontBroadcast)
@@ -600,6 +688,68 @@ public void Event_WeaponFire(Event event, const char[] name, bool dontBroadcast)
 
 		AddSuspicion(client, g_CvarTriggerScore.FloatValue, "triggerbot", detail);
 		g_TriggerChain[client] = 0;
+	}
+}
+
+public void Event_BulletImpact(Event event, const char[] name, bool dontBroadcast)
+{
+	if (!g_PluginEnabled || !g_ForensicsGloballyEnabled || g_CvarDebug.IntValue <= 0)
+	{
+		return;
+	}
+
+	int shooter = GetClientOfUserId(event.GetInt("userid"));
+	if (!IsTrackedPlayer(shooter) || !IsPlayerAlive(shooter) || !HasForensicWatcher(shooter))
+	{
+		return;
+	}
+
+	int trace = g_ForensicTraceNext[shooter];
+	g_ForensicTraceNext[shooter] = (trace + 1) % FORENSIC_TRACE_HISTORY;
+	GetClientEyePosition(shooter, g_ForensicTraceStart[shooter][trace]);
+	g_ForensicTraceEnd[shooter][trace][0] = event.GetFloat("x");
+	g_ForensicTraceEnd[shooter][trace][1] = event.GetFloat("y");
+	g_ForensicTraceEnd[shooter][trace][2] = event.GetFloat("z");
+
+	float now = GetGameTime();
+	g_ForensicTraceTime[shooter][trace] = now;
+	g_ForensicTraceHit[shooter][trace] = g_LastForensicHurtTime[shooter] > 0.0
+		&& FloatAbs(now - g_LastForensicHurtTime[shooter]) <= 0.15;
+	g_ForensicTraceVictim[shooter][trace] = g_ForensicTraceHit[shooter][trace] ? g_LastForensicHurtVictim[shooter] : 0;
+	g_ForensicTraceHitgroup[shooter][trace] = g_ForensicTraceHit[shooter][trace] ? g_LastForensicHurtHitgroup[shooter] : 0;
+	g_ForensicTraceDamage[shooter][trace] = g_ForensicTraceHit[shooter][trace] ? g_LastForensicHurtDamage[shooter] : 0;
+}
+
+public void Event_PlayerHurt(Event event, const char[] name, bool dontBroadcast)
+{
+	if (!g_PluginEnabled || !g_ForensicsGloballyEnabled || g_CvarDebug.IntValue <= 0)
+	{
+		return;
+	}
+
+	int attacker = GetClientOfUserId(event.GetInt("attacker"));
+	int victim = GetClientOfUserId(event.GetInt("userid"));
+	if (!IsTrackedPlayer(attacker) || !IsValidClient(victim) || attacker == victim || !HasForensicWatcher(attacker))
+	{
+		return;
+	}
+
+	float now = GetGameTime();
+	int hitgroup = event.GetInt("hitgroup");
+	int damage = event.GetInt("dmg_health");
+	g_LastForensicHurtTime[attacker] = now;
+	g_LastForensicHurtVictim[attacker] = victim;
+	g_LastForensicHurtHitgroup[attacker] = hitgroup;
+	g_LastForensicHurtDamage[attacker] = damage;
+
+	int trace = (g_ForensicTraceNext[attacker] + FORENSIC_TRACE_HISTORY - 1) % FORENSIC_TRACE_HISTORY;
+	if (g_ForensicTraceTime[attacker][trace] > 0.0
+		&& FloatAbs(now - g_ForensicTraceTime[attacker][trace]) <= 0.20)
+	{
+		g_ForensicTraceHit[attacker][trace] = true;
+		g_ForensicTraceVictim[attacker][trace] = victim;
+		g_ForensicTraceHitgroup[attacker][trace] = hitgroup;
+		g_ForensicTraceDamage[attacker][trace] = damage;
 	}
 }
 
@@ -787,6 +937,32 @@ public Action Command_SpectatorHud(int client, int args)
 	return Plugin_Handled;
 }
 
+public Action Command_Forensics(int client, int args)
+{
+	if (client <= 0 || !IsValidClient(client))
+	{
+		ReplyToCommand(client, "[Eclipse] The forensic overlay is only available in game.");
+		return Plugin_Handled;
+	}
+
+	if (!HasForensicsAccess(client))
+	{
+		ReplyToCommand(client, "%s You do not have access to the forensic overlay.", CHAT_PREFIX);
+		return Plugin_Handled;
+	}
+
+	g_ForensicsEnabled[client] = !g_ForensicsEnabled[client];
+	if (!g_ForensicsEnabled[client])
+	{
+		ClearForensicOverlay(client);
+	}
+
+	ReplyToCommand(client, "%s Spectator forensics are now %s. You must be dead, spectating, and global debug must be enabled.",
+		CHAT_PREFIX,
+		g_ForensicsEnabled[client] ? "enabled" : "disabled");
+	return Plugin_Handled;
+}
+
 void ShowDebugMenu(int client)
 {
 	if (!IsValidClient(client))
@@ -812,6 +988,8 @@ void ShowDebugMenu(int client)
 	char label[96];
 	Format(label, sizeof(label), "Spectator HUD: %s", g_SpectatorHudEnabled[client] ? "enabled" : "disabled");
 	menu.AddItem("spec_hud", label);
+	Format(label, sizeof(label), "Forensics: %s", g_ForensicsEnabled[client] ? "enabled" : "disabled");
+	menu.AddItem("forensics", label, HasForensicsAccess(client) ? ITEMDRAW_DEFAULT : ITEMDRAW_DISABLED);
 
 	Format(label, sizeof(label), "Live feed: %s (select for all/off)", watchLabel);
 	menu.AddItem("watch_all", label);
@@ -864,6 +1042,15 @@ public int MenuHandler_DebugMain(Menu menu, MenuAction action, int client, int i
 		if (!g_SpectatorHudEnabled[client])
 		{
 			ClearSpectatorDebugHud(client);
+		}
+		ShowDebugMenu(client);
+	}
+	else if (StrEqual(info, "forensics") && HasForensicsAccess(client))
+	{
+		g_ForensicsEnabled[client] = !g_ForensicsEnabled[client];
+		if (!g_ForensicsEnabled[client])
+		{
+			ClearForensicOverlay(client);
 		}
 		ShowDebugMenu(client);
 	}
@@ -1568,6 +1755,14 @@ public Action Timer_DebugSpectatorHud(Handle timer, any data)
 {
 	if (g_CvarDebug.IntValue <= 0)
 	{
+		for (int client = 1; client <= MaxClients; client++)
+		{
+			if (IsClientInGame(client))
+			{
+				ClearSpectatorDebugHud(client);
+				ClearForensicOverlay(client);
+			}
+		}
 		return Plugin_Continue;
 	}
 
@@ -1578,17 +1773,35 @@ public Action Timer_DebugSpectatorHud(Handle timer, any data)
 			continue;
 		}
 
-		bool canView = g_CvarDebug.IntValue > 0
+		bool canViewHud = g_CvarDebug.IntValue > 0
 			&& g_SpectatorHudEnabled[admin]
 			&& CheckCommandAccess(admin, "sm_eclipse_status", ADMFLAG_GENERIC, true);
-		int target = canView ? GetSpectatedPlayer(admin) : 0;
+		bool canViewForensics = CanViewForensics(admin);
+		int target = (canViewHud || canViewForensics) ? GetSpectatedPlayer(admin) : 0;
 		if (!IsTrackedPlayer(target))
 		{
 			ClearSpectatorDebugHud(admin);
+			ClearForensicOverlay(admin);
 			continue;
 		}
 
-		ShowSpectatorDebugHud(admin, target);
+		if (canViewHud)
+		{
+			ShowSpectatorDebugHud(admin, target);
+		}
+		else
+		{
+			ClearSpectatorDebugHud(admin);
+		}
+
+		if (canViewForensics)
+		{
+			ShowForensicOverlay(admin, target);
+		}
+		else
+		{
+			ClearForensicOverlay(admin);
+		}
 	}
 
 	return Plugin_Continue;
@@ -1763,6 +1976,518 @@ void ClearSpectatorDebugHud(int client)
 		ClearSyncHud(client, g_DebugHudSyncSecondaryShadow);
 	}
 	g_SpectatorHudVisible[client] = false;
+}
+
+bool HasForensicsAccess(int client)
+{
+	return IsValidClient(client)
+		&& CheckCommandAccess(client, "sm_eclipse_forensics", ADMFLAG_BAN, true);
+}
+
+bool CanViewForensics(int client)
+{
+	return g_PluginEnabled
+		&& g_ForensicsGloballyEnabled
+		&& g_CvarDebug.IntValue > 0
+		&& g_ForensicsEnabled[client]
+		&& HasForensicsAccess(client)
+		&& !IsPlayerAlive(client);
+}
+
+bool HasForensicWatcher(int target)
+{
+	for (int admin = 1; admin <= MaxClients; admin++)
+	{
+		if (CanViewForensics(admin) && GetSpectatedPlayer(admin) == target)
+		{
+			return true;
+		}
+	}
+
+	return false;
+}
+
+void ShowForensicOverlay(int admin, int suspect)
+{
+	if (g_ForensicBeamModel <= 0)
+	{
+		g_ForensicBeamModel = PrecacheModel(FORENSIC_BEAM_MATERIAL, true);
+	}
+
+	float aimAngles[3];
+	if (g_HasLastAngles[suspect])
+	{
+		aimAngles[0] = g_LastAngles[suspect][0];
+		aimAngles[1] = g_LastAngles[suspect][1];
+		aimAngles[2] = g_LastAngles[suspect][2];
+	}
+	else
+	{
+		GetClientEyeAngles(suspect, aimAngles);
+	}
+
+	float aimError;
+	float targetDistance;
+	bool targetVisible;
+	int candidate = FindClosestForensicTarget(suspect, aimAngles, aimError, targetDistance, targetVisible);
+
+	float eyePosition[3];
+	float forwardVector[3];
+	float right[3];
+	float up[3];
+	float aimEnd[3];
+	GetClientEyePosition(suspect, eyePosition);
+	GetAngleVectors(aimAngles, forwardVector, right, up);
+	float rayLength = g_CvarForensicsMaxDistance.FloatValue < 4096.0
+		? g_CvarForensicsMaxDistance.FloatValue
+		: 4096.0;
+	ScaleVector(forwardVector, rayLength);
+	AddVectors(eyePosition, forwardVector, aimEnd);
+	int aimColor[4] = {80, 205, 255, 190};
+	SendForensicBeam(admin, eyePosition, aimEnd, aimColor, g_CvarForensicsBeamWidth.FloatValue * 0.55);
+
+	if (IsHostileTarget(suspect, candidate))
+	{
+		DrawForensicPlayerGuides(admin, candidate, targetVisible);
+		EnsureForensicGlow(admin, suspect, candidate, targetVisible);
+	}
+	else
+	{
+		RemoveForensicGlow(admin);
+	}
+
+	int lastHitTrace = -1;
+	int traceCount = DrawRecentForensicTraces(admin, suspect, lastHitTrace);
+	ShowForensicHud(admin, suspect, candidate, aimError, targetDistance, targetVisible, traceCount, lastHitTrace);
+}
+
+int FindClosestForensicTarget(int suspect, const float aimAngles[3], float &aimError, float &targetDistance, bool &targetVisible)
+{
+	int closest = 0;
+	aimError = g_CvarForensicsMaxAngle.FloatValue;
+	targetDistance = 0.0;
+	targetVisible = false;
+
+	float suspectEye[3];
+	GetClientEyePosition(suspect, suspectEye);
+	for (int target = 1; target <= MaxClients; target++)
+	{
+		if (!IsHostileTarget(suspect, target))
+		{
+			continue;
+		}
+
+		float targetEye[3];
+		GetClientEyePosition(target, targetEye);
+		float distance = GetVectorDistance(suspectEye, targetEye);
+		if (distance > g_CvarForensicsMaxDistance.FloatValue)
+		{
+			continue;
+		}
+
+		float error = GetAimErrorToTarget(suspect, aimAngles, targetEye);
+		if (error > aimError)
+		{
+			continue;
+		}
+
+		closest = target;
+		aimError = error;
+		targetDistance = distance;
+	}
+
+	if (closest > 0)
+	{
+		targetVisible = IsForensicTargetVisible(suspect, closest);
+	}
+
+	return closest;
+}
+
+bool IsForensicTargetVisible(int suspect, int target)
+{
+	float start[3];
+	float end[3];
+	GetClientEyePosition(suspect, start);
+	GetClientEyePosition(target, end);
+	TR_TraceRayFilter(start, end, MASK_SHOT, RayType_EndPoint, TraceFilter_IgnoreSelf, suspect);
+	return !TR_DidHit() || TR_GetEntityIndex() == target;
+}
+
+void DrawForensicPlayerGuides(int admin, int target, bool visible)
+{
+	float origin[3];
+	float mins[3] = {-16.0, -16.0, 0.0};
+	float maxs[3] = {16.0, 16.0, 72.0};
+	GetClientAbsOrigin(target, origin);
+	if (HasEntProp(target, Prop_Send, "m_vecMins"))
+	{
+		GetEntPropVector(target, Prop_Send, "m_vecMins", mins);
+	}
+	if (HasEntProp(target, Prop_Send, "m_vecMaxs"))
+	{
+		GetEntPropVector(target, Prop_Send, "m_vecMaxs", maxs);
+	}
+
+	int visibleColor[4] = {80, 255, 145, 210};
+	int occludedColor[4] = {255, 80, 80, 210};
+	if (visible)
+	{
+		DrawForensicBox(admin, origin, mins, maxs, visibleColor, g_CvarForensicsBeamWidth.FloatValue);
+	}
+	else
+	{
+		DrawForensicBox(admin, origin, mins, maxs, occludedColor, g_CvarForensicsBeamWidth.FloatValue);
+	}
+
+	int guideColor[4] = {255, 220, 95, 185};
+	float head[3];
+	float headMins[3] = {-4.5, -4.5, -4.5};
+	float headMaxs[3] = {4.5, 4.5, 5.5};
+	GetClientEyePosition(target, head);
+	DrawForensicBox(admin, head, headMins, headMaxs, guideColor, g_CvarForensicsBeamWidth.FloatValue * 0.65);
+
+	float height = maxs[2] - mins[2];
+	float chest[3];
+	chest[0] = origin[0];
+	chest[1] = origin[1];
+	chest[2] = origin[2] + mins[2] + (height * 0.66);
+	TE_SetupBeamRingPoint(chest, 1.0, 8.0, g_ForensicBeamModel, 0, 0, 0, 0.55,
+		g_CvarForensicsBeamWidth.FloatValue * 0.55, 0.0, guideColor, 0, FBEAM_FADEOUT);
+	TE_SendToClient(admin);
+
+	float pelvis[3];
+	pelvis[0] = origin[0];
+	pelvis[1] = origin[1];
+	pelvis[2] = origin[2] + mins[2] + (height * 0.42);
+	TE_SetupBeamRingPoint(pelvis, 1.0, 7.0, g_ForensicBeamModel, 0, 0, 0, 0.55,
+		g_CvarForensicsBeamWidth.FloatValue * 0.55, 0.0, guideColor, 0, FBEAM_FADEOUT);
+	TE_SendToClient(admin);
+}
+
+void DrawForensicBox(int admin, const float center[3], const float mins[3], const float maxs[3], const int color[4], float width)
+{
+	float corner[8][3];
+	for (int point = 0; point < 8; point++)
+	{
+		corner[point][0] = center[0] + ((point & 1) != 0 ? maxs[0] : mins[0]);
+		corner[point][1] = center[1] + ((point & 2) != 0 ? maxs[1] : mins[1]);
+		corner[point][2] = center[2] + ((point & 4) != 0 ? maxs[2] : mins[2]);
+	}
+
+	SendForensicBeam(admin, corner[0], corner[1], color, width);
+	SendForensicBeam(admin, corner[0], corner[2], color, width);
+	SendForensicBeam(admin, corner[1], corner[3], color, width);
+	SendForensicBeam(admin, corner[2], corner[3], color, width);
+	SendForensicBeam(admin, corner[4], corner[5], color, width);
+	SendForensicBeam(admin, corner[4], corner[6], color, width);
+	SendForensicBeam(admin, corner[5], corner[7], color, width);
+	SendForensicBeam(admin, corner[6], corner[7], color, width);
+	SendForensicBeam(admin, corner[0], corner[4], color, width);
+	SendForensicBeam(admin, corner[1], corner[5], color, width);
+	SendForensicBeam(admin, corner[2], corner[6], color, width);
+	SendForensicBeam(admin, corner[3], corner[7], color, width);
+}
+
+int DrawRecentForensicTraces(int admin, int suspect, int &lastHitTrace)
+{
+	int traceColor[4] = {255, 165, 70, 210};
+	int hitColor[4] = {80, 255, 135, 230};
+	float now = GetGameTime();
+	float newestHitTime = 0.0;
+	int count = 0;
+	for (int trace = 0; trace < FORENSIC_TRACE_HISTORY; trace++)
+	{
+		float age = now - g_ForensicTraceTime[suspect][trace];
+		if (g_ForensicTraceTime[suspect][trace] <= 0.0
+			|| age < 0.0
+			|| age > g_CvarForensicsTraceLifetime.FloatValue)
+		{
+			continue;
+		}
+
+		count++;
+		if (g_ForensicTraceHit[suspect][trace])
+		{
+			SendForensicBeam(admin, g_ForensicTraceStart[suspect][trace], g_ForensicTraceEnd[suspect][trace],
+				hitColor, g_CvarForensicsBeamWidth.FloatValue * 1.35);
+			TE_SetupBeamRingPoint(g_ForensicTraceEnd[suspect][trace], 1.0, 7.0, g_ForensicBeamModel, 0,
+				0, 0, 0.55, g_CvarForensicsBeamWidth.FloatValue, 0.0, hitColor, 0, FBEAM_FADEOUT);
+			TE_SendToClient(admin);
+			if (g_ForensicTraceTime[suspect][trace] > newestHitTime)
+			{
+				newestHitTime = g_ForensicTraceTime[suspect][trace];
+				lastHitTrace = trace;
+			}
+		}
+		else
+		{
+			SendForensicBeam(admin, g_ForensicTraceStart[suspect][trace], g_ForensicTraceEnd[suspect][trace],
+				traceColor, g_CvarForensicsBeamWidth.FloatValue);
+		}
+		DrawForensicImpactCross(admin, g_ForensicTraceEnd[suspect][trace],
+			g_ForensicTraceHit[suspect][trace] ? hitColor : traceColor);
+	}
+
+	return count;
+}
+
+void DrawForensicImpactCross(int admin, const float position[3], const int color[4])
+{
+	float start[3];
+	float end[3];
+	for (int axis = 0; axis < 3; axis++)
+	{
+		start[0] = position[0];
+		start[1] = position[1];
+		start[2] = position[2];
+		end[0] = position[0];
+		end[1] = position[1];
+		end[2] = position[2];
+		start[axis] -= 3.0;
+		end[axis] += 3.0;
+		SendForensicBeam(admin, start, end, color, g_CvarForensicsBeamWidth.FloatValue * 0.75);
+	}
+}
+
+void SendForensicBeam(int admin, const float start[3], const float end[3], const int color[4], float width)
+{
+	if (g_ForensicBeamModel <= 0 || !IsValidClient(admin))
+	{
+		return;
+	}
+
+	TE_SetupBeamPoints(start, end, g_ForensicBeamModel, 0, 0, 0, 0.55, width, width, 0, 0.0, color, 0);
+	TE_SendToClient(admin);
+}
+
+void ShowForensicHud(int admin, int suspect, int candidate, float aimError, float targetDistance,
+	bool targetVisible, int traceCount, int lastHitTrace)
+{
+	char candidateText[96];
+	if (IsHostileTarget(suspect, candidate))
+	{
+		Format(candidateText, sizeof(candidateText), "%N | %.2f deg | %.0fu | %s",
+			candidate,
+			aimError,
+			targetDistance,
+			targetVisible ? "visible" : "occluded");
+	}
+	else
+	{
+		Format(candidateText, sizeof(candidateText), "none within %.0f deg", g_CvarForensicsMaxAngle.FloatValue);
+	}
+
+	char hitText[96];
+	if (lastHitTrace >= 0)
+	{
+		char hitgroup[24];
+		GetForensicHitgroupName(g_ForensicTraceHitgroup[suspect][lastHitTrace], hitgroup, sizeof(hitgroup));
+		int victim = g_ForensicTraceVictim[suspect][lastHitTrace];
+		if (IsValidClient(victim))
+		{
+			Format(hitText, sizeof(hitText), "%N %s %d dmg", victim, hitgroup, g_ForensicTraceDamage[suspect][lastHitTrace]);
+		}
+		else
+		{
+			Format(hitText, sizeof(hitText), "%s %d dmg", hitgroup, g_ForensicTraceDamage[suspect][lastHitTrace]);
+		}
+	}
+	else
+	{
+		strcopy(hitText, sizeof(hitText), "none");
+	}
+
+	char panel[320];
+	Format(panel, sizeof(panel),
+		"Forensics | %N\nAim candidate: %s\nRecent traces: %d | last hit: %s\nCyan aim | orange impact | green hit | red occluded",
+		suspect,
+		candidateText,
+		traceCount,
+		hitText);
+
+	if (g_ForensicHudSyncShadow != null)
+	{
+		SetHudTextParams(0.603, 0.113, 0.55, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		ShowSyncHudText(admin, g_ForensicHudSyncShadow, "%s", panel);
+	}
+	if (g_ForensicHudSync != null)
+	{
+		SetHudTextParams(0.60, 0.11, 0.55, 242, 248, 250, 255, 0, 0.0, 0.0, 0.0);
+		ShowSyncHudText(admin, g_ForensicHudSync, "%s", panel);
+	}
+	g_ForensicHudVisible[admin] = true;
+}
+
+void GetForensicHitgroupName(int hitgroup, char[] buffer, int maxLength)
+{
+	switch (hitgroup)
+	{
+		case 1: strcopy(buffer, maxLength, "head");
+		case 2: strcopy(buffer, maxLength, "chest");
+		case 3: strcopy(buffer, maxLength, "stomach");
+		case 4: strcopy(buffer, maxLength, "left arm");
+		case 5: strcopy(buffer, maxLength, "right arm");
+		case 6: strcopy(buffer, maxLength, "left leg");
+		case 7: strcopy(buffer, maxLength, "right leg");
+		default: strcopy(buffer, maxLength, "body");
+	}
+}
+
+void ClearForensicOverlay(int client)
+{
+	if (IsValidClient(client) && g_ForensicHudVisible[client])
+	{
+		if (g_ForensicHudSync != null)
+		{
+			ClearSyncHud(client, g_ForensicHudSync);
+		}
+		if (g_ForensicHudSyncShadow != null)
+		{
+			ClearSyncHud(client, g_ForensicHudSyncShadow);
+		}
+	}
+
+	g_ForensicHudVisible[client] = false;
+	RemoveForensicGlow(client);
+}
+
+void EnsureForensicGlow(int admin, int suspect, int target, bool visible)
+{
+	int entity = g_ForensicGlowEntityRef[admin] != 0
+		? EntRefToEntIndex(g_ForensicGlowEntityRef[admin])
+		: -1;
+	int targetUserId = GetClientUserId(target);
+	if (entity > MaxClients && IsValidEntity(entity)
+		&& g_ForensicGlowSuspectUserId[admin] == GetClientUserId(suspect)
+		&& g_ForensicGlowTargetUserId[admin] == targetUserId)
+	{
+		UpdateForensicGlowColor(entity, visible);
+		return;
+	}
+
+	RemoveForensicGlow(admin);
+	char model[PLATFORM_MAX_PATH];
+	GetClientModel(target, model, sizeof(model));
+	entity = CreateEntityByName("prop_dynamic_glow");
+	if (entity <= MaxClients || entity >= FORENSIC_ENTITY_LIMIT)
+	{
+		if (entity > MaxClients && IsValidEntity(entity))
+		{
+			RemoveEntity(entity);
+		}
+		return;
+	}
+
+	DispatchKeyValue(entity, "model", model);
+	DispatchKeyValue(entity, "solid", "0");
+	DispatchKeyValue(entity, "spawnflags", "256");
+	DispatchKeyValue(entity, "disableshadows", "1");
+	DispatchKeyValue(entity, "disablereceiveshadows", "1");
+	DispatchKeyValue(entity, "glowenabled", "1");
+	DispatchKeyValue(entity, "glowdist", "10000");
+	DispatchKeyValue(entity, "glowstyle", "0");
+	g_ForensicGlowOwnerUserId[entity] = GetClientUserId(admin);
+	g_ForensicGlowEntityRef[admin] = EntIndexToEntRef(entity);
+	g_ForensicGlowSuspectUserId[admin] = GetClientUserId(suspect);
+	g_ForensicGlowTargetUserId[admin] = targetUserId;
+	SDKHook(entity, SDKHook_SetTransmit, Hook_ForensicGlowTransmit);
+	if (!DispatchSpawn(entity))
+	{
+		RemoveForensicGlow(admin);
+		return;
+	}
+	ActivateEntity(entity);
+	SetEntityRenderMode(entity, RENDER_TRANSCOLOR);
+	SetEntityRenderColor(entity, 255, 255, 255, 0);
+	if (HasEntProp(entity, Prop_Send, "m_bShouldGlow"))
+	{
+		SetEntProp(entity, Prop_Send, "m_bShouldGlow", 1);
+	}
+	if (HasEntProp(entity, Prop_Send, "m_nGlowStyle"))
+	{
+		SetEntProp(entity, Prop_Send, "m_nGlowStyle", 0);
+	}
+	if (HasEntProp(entity, Prop_Send, "m_flGlowMaxDist"))
+	{
+		SetEntPropFloat(entity, Prop_Send, "m_flGlowMaxDist", 10000.0);
+	}
+
+	if (HasEntProp(entity, Prop_Send, "m_CollisionGroup"))
+	{
+		SetEntProp(entity, Prop_Send, "m_CollisionGroup", 11);
+	}
+	if (HasEntProp(entity, Prop_Send, "m_fEffects"))
+	{
+		SetEntProp(entity, Prop_Send, "m_fEffects",
+			EF_BONEMERGE | EF_BONEMERGE_FASTCULL | EF_NOSHADOW | EF_NORECEIVESHADOW | EF_PARENT_ANIMATES);
+	}
+
+	float origin[3];
+	GetClientAbsOrigin(target, origin);
+	TeleportEntity(entity, origin, NULL_VECTOR, NULL_VECTOR);
+	SetVariantString("!activator");
+	AcceptEntityInput(entity, "SetParent", target, entity);
+	UpdateForensicGlowColor(entity, visible);
+}
+
+void UpdateForensicGlowColor(int entity, bool visible)
+{
+	int color[4] = {255, 80, 80, 255};
+	if (visible)
+	{
+		color[0] = 80;
+		color[1] = 255;
+		color[2] = 145;
+	}
+	SetVariantColor(color);
+	AcceptEntityInput(entity, "SetGlowColor");
+	AcceptEntityInput(entity, "StartGlowing");
+}
+
+public Action Hook_ForensicGlowTransmit(int entity, int client)
+{
+	if (entity <= MaxClients || entity >= FORENSIC_ENTITY_LIMIT
+		|| !IsValidClient(client)
+		|| g_ForensicGlowOwnerUserId[entity] != GetClientUserId(client))
+	{
+		return Plugin_Handled;
+	}
+
+	int suspect = GetClientOfUserId(g_ForensicGlowSuspectUserId[client]);
+	int target = GetClientOfUserId(g_ForensicGlowTargetUserId[client]);
+	return CanViewForensics(client) && GetSpectatedPlayer(client) == suspect && IsHostileTarget(suspect, target)
+		? Plugin_Continue
+		: Plugin_Handled;
+}
+
+void RemoveForensicGlow(int admin)
+{
+	if (admin < 1 || admin > MaxClients)
+	{
+		return;
+	}
+
+	int entity = g_ForensicGlowEntityRef[admin] != 0
+		? EntRefToEntIndex(g_ForensicGlowEntityRef[admin])
+		: -1;
+	g_ForensicGlowEntityRef[admin] = 0;
+	g_ForensicGlowSuspectUserId[admin] = 0;
+	g_ForensicGlowTargetUserId[admin] = 0;
+	if (entity > MaxClients && entity < FORENSIC_ENTITY_LIMIT && IsValidEntity(entity))
+	{
+		g_ForensicGlowOwnerUserId[entity] = 0;
+		SDKUnhook(entity, SDKHook_SetTransmit, Hook_ForensicGlowTransmit);
+		RemoveEntity(entity);
+	}
+}
+
+void RemoveAllForensicGlows()
+{
+	for (int admin = 1; admin <= MaxClients; admin++)
+	{
+		RemoveForensicGlow(admin);
+	}
 }
 
 void FormatDebugThreshold(float value, char[] buffer, int maxLength)
@@ -2100,6 +2825,11 @@ void HookSettingsConVars()
 	HookSettingConVar(g_CvarBanThreshold);
 	HookSettingConVar(g_CvarRenameGotv);
 	HookSettingConVar(g_CvarGotvName);
+	HookSettingConVar(g_CvarForensicsEnable);
+	HookSettingConVar(g_CvarForensicsMaxAngle);
+	HookSettingConVar(g_CvarForensicsMaxDistance);
+	HookSettingConVar(g_CvarForensicsTraceLifetime);
+	HookSettingConVar(g_CvarForensicsBeamWidth);
 	HookSettingConVar(g_CvarDetectInvalidAngles);
 	HookSettingConVar(g_CvarInvalidAngleScore);
 	HookSettingConVar(g_CvarMaxRoll);
@@ -2193,6 +2923,11 @@ void RefreshSettings()
 	g_DetectBhopMacro = g_CvarDetectBhopMacro.BoolValue;
 	g_DetectFastDuck = g_CvarDetectFastDuck.BoolValue;
 	g_DetectClientCvars = g_CvarDetectClientCvars.BoolValue;
+	g_ForensicsGloballyEnabled = g_CvarForensicsEnable.BoolValue;
+	if (!g_ForensicsGloballyEnabled)
+	{
+		RemoveAllForensicGlows();
+	}
 
 	bool previousCombatSurf = g_CombatSurfActive;
 	g_CombatSurfActive = ResolveCombatSurfMode();
@@ -3237,6 +3972,19 @@ void ResetClientTransientState(int client)
 	g_HasLastAngles[client] = false;
 	g_WasOnGround[client] = false;
 	g_PendingAutoShoot[client] = false;
+	g_ForensicTraceNext[client] = 0;
+	g_LastForensicHurtTime[client] = 0.0;
+	g_LastForensicHurtVictim[client] = 0;
+	g_LastForensicHurtHitgroup[client] = 0;
+	g_LastForensicHurtDamage[client] = 0;
+	for (int trace = 0; trace < FORENSIC_TRACE_HISTORY; trace++)
+	{
+		g_ForensicTraceTime[client][trace] = 0.0;
+		g_ForensicTraceHit[client][trace] = false;
+		g_ForensicTraceVictim[client][trace] = 0;
+		g_ForensicTraceHitgroup[client][trace] = 0;
+		g_ForensicTraceDamage[client][trace] = 0;
+	}
 }
 
 bool IsValidClient(int client)

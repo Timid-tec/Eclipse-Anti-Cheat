@@ -21,6 +21,7 @@ It includes:
 - an in-game admin debug menu with server health, detector controls, and detailed player evidence
 - opt-in live detection feeds for one player or everyone, without globally spamming admin chat
 - a live two-panel spectator HUD that follows the suspected player and exposes every active detector chain
+- an authorized spectator-forensics overlay with private outlines, aim rays, hitbox guides, bullet paths, impacts, damage, and hitgroups
 - high-contrast HUD rendering with a black drop shadow and bright map-safe status colors
 
 ## Commands
@@ -35,6 +36,8 @@ It includes:
   Re-executes `cfg/sourcemod/eclipse.cfg` without restarting the server.
 - `sm_eclipse_spechud`
   Toggles the spectator debug HUD for the admin running the command. Global debug must be level 1 or 2.
+- `sm_eclipse_forensics`
+  Toggles client-only spectator forensics. The command requires the SourceMod ban flag by default and can be reassigned in `admin_overrides.cfg`.
 
 ## Debugging
 
@@ -84,6 +87,22 @@ The HUD uses an opaque black offset shadow behind every line. Normal risk is ren
 The displayed lerp comes directly from the server player's `m_fLerpTime`, which is the value maintained by the Source engine for lag compensation. Queried client settings are kept for validation and detailed evidence. If that engine property is unavailable, Eclipse falls back to `max(cl_interp, cl_interp_ratio / cl_updaterate)` while mirroring the engine's updaterate and ratio clamp rules. The displayed Hertz always comes from the server's `GetTickInterval()`, not the client's requested updaterate.
 
 When the watched player completes a detection chain, Eclipse sends a concise `SPEC` alert to your chat and the complete detector evidence to your console. Use `sm_eclipse_spechud` or the debug menu to disable the HUD for yourself.
+
+## Spectator Forensics
+
+With global debug enabled, an authorized dead spectator can use `sm_eclipse_forensics` or the debug menu while watching a human player. Eclipse renders the following only to that admin client:
+
+- a bone-merged glow around the suspect's nearest hostile aim candidate
+- green outlines for visible candidates and red outlines for candidates hidden by geometry
+- a cyan ray showing the suspect's server-received view direction
+- the candidate's collision hull plus head, chest, and pelvis hitbox guides
+- recent orange bullet paths and impact crosses from `bullet_impact`
+- green confirmed-hit paths and rings correlated with `player_hurt`
+- exact event-reported victim, hitgroup, damage, aim error, distance, and visibility state in a compact forensic panel
+
+The glow proxy is filtered with `SDKHook_SetTransmit`, and all beam effects use `TE_SendToClient`, so real players and unauthorized spectators never receive the overlay entities or effects. The admin must remain dead and spectating the suspect. Becoming alive, switching away, disabling debug, losing access, or toggling forensics off removes the private glow and HUD automatically.
+
+The collision hull comes from the server entity. The smaller head, chest, and pelvis boxes are visual aiming guides derived from current server positions; they do not alter or claim to expose the model's exact studio hitbox geometry. Bullet hit confirmation and hitgroup labels come from server game events.
 
 ### Spectator Example
 
@@ -144,6 +163,7 @@ Eclipse keeps full command-tick accuracy for target acquisition while minimizing
 - invalid client-ConVar audits query only one rotating setting per player every ten seconds, ignore failed queries, and pause after server-side `sv_cheats` changes
 - detector enable states are cached and refreshed through ConVar change hooks rather than queried repeatedly per tick
 - the spectator HUD exits immediately when debug mode is off
+- spectator forensics allocate at most one private glow entity per authorized viewer and retain only ten short-lived impact records per watched player
 - watched-player network queries are throttled to one audit every five seconds
 
 Debug level `0` is the lowest-overhead production mode. Levels `1` and `2` intentionally add spectator diagnostics and logging for investigations.

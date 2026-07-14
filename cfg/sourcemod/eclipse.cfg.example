@@ -33,6 +33,14 @@ sm_eclipse_ban_threshold "0.0"
 sm_eclipse_rename_gotv "1"
 sm_eclipse_gotv_name "eclipse-tv"
 
+// Authorized spectator-only forensics. The sm_eclipse_forensics command uses
+// the ban admin flag by default and can be changed through admin_overrides.cfg.
+sm_eclipse_forensics_enable "1"
+sm_eclipse_forensics_max_angle "25.0"
+sm_eclipse_forensics_max_distance "6000.0"
+sm_eclipse_forensics_trace_lifetime "1.50"
+sm_eclipse_forensics_beam_width "0.80"
+
 // Impossible anti-aim style angle packets.
 sm_eclipse_detect_invalid_angles "1"
 sm_eclipse_invalid_angle_score "45.0"
