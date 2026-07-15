@@ -82,9 +82,9 @@ The lower panel shows:
 - bhop streak, invalid client-ConVar chain, horizontal speed, and combat-surf protection state
 - current hostile crosshair target, distance, pitch, yaw, and the latest evidence sentence
 
-The compact HUD starts near the center and flows left-to-right across the right half, with blank spacing between risk, fire, network, movement, and evidence groups. Its opaque black offset shadow keeps every line readable. Normal risk is rendered in a bright ice-white, the notify state turns amber, and kick/ban territory turns bright coral red. Secondary diagnostics stay neutral white, while the forensic key sits separately in the lower-right corner.
+The compact HUD uses a short upper-left stack for risk, detector, network, movement, and evidence data. Its opaque black offset shadow keeps every line readable. Normal risk is rendered in a bright ice-white, the notify state turns amber, and kick/ban territory turns bright coral red. Secondary diagnostics stay neutral white, while the four-line forensic key sits separately below the main panels.
 
-`sm_eclipse_hud_x` controls the horizontal start position and defaults to `0.42`. Lower it toward `0.35` if a narrow resolution or custom HUD scale still wraps a line; the change takes effect immediately after the cvar is updated or the Eclipse config is reloaded.
+`sm_eclipse_hud_x` controls the horizontal start position and defaults to `0.018` on the left. The change takes effect immediately after the cvar is updated or the Eclipse config is reloaded.
 
 The displayed lerp comes directly from the server player's `m_fLerpTime`, which is the value maintained by the Source engine for lag compensation. Queried client settings are kept for validation and detailed evidence. If that engine property is unavailable, Eclipse falls back to `max(cl_interp, cl_interp_ratio / cl_updaterate)` while mirroring the engine's updaterate and ratio clamp rules. The displayed Hertz always comes from the server's `GetTickInterval()`, not the client's requested updaterate.
 
@@ -115,21 +115,13 @@ eclipse | ExamplePlayer
 risk 22.0 | flags 1
 notice 40 | kick 120 | ban off
 last aim_snap 0.4s ago
-
 aim snap 0/3 | lock 1/3
-anti spin 0/2 | jitter 1/4
-duck clear
-
-fire auto 2/3 | trigger 1/4
-shot 0.08s
-
-net 31.3 ms | ratio 2.00
-64 hz | interp 0/2 | cvar 0/2
-
+anti spin 0/2 | jitter 1/4 | duck clear
+fire auto 2/3 | trigger 1/4 | shot 0.08s
+net 31.3 ms | ratio 2.00 | 64 hz
+interp 0/2 | cvar 0/2
 move 487 u | bhop 0/12 | surf on
-view EnemyPlayer 734u
-p -2.4 | y 91.7
-
+view EnemyPlayer 734u | p -2.4 | y 91.7
 evidence Repeated 42 degree snap...
 ```
 

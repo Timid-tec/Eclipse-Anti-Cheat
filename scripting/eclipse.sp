@@ -18,7 +18,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 	return APLRes_Success;
 }
 
-#define PLUGIN_VERSION "4.2.3"
+#define PLUGIN_VERSION "4.2.4"
 #define CHAT_PREFIX "\x08[\x04Eclipse\x08]"
 #define DEBUG_LEVEL_DETECTIONS 1
 #define DEBUG_LEVEL_VERBOSE 2
@@ -313,7 +313,7 @@ public void OnPluginStart()
 {
 	g_CvarEnable = CreateConVar("sm_eclipse_enable", "1", "Enable or disable Eclipse.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarDebug = CreateConVar("sm_eclipse_debug", "0", "Debug output level. 0=off, 1=server detections, 2=server detections plus admin chat.", FCVAR_NONE, true, 0.0, true, 2.0);
-	g_CvarHudX = CreateConVar("sm_eclipse_hud_x", "0.42", "Horizontal start position of the spectator HUD. Lower this value if text wraps vertically.", FCVAR_NONE, true, 0.0, true, 0.75);
+	g_CvarHudX = CreateConVar("sm_eclipse_hud_x", "0.018", "Horizontal start position of the spectator HUD. 0.018 places the compact HUD on the left.", FCVAR_NONE, true, 0.0, true, 0.75);
 	g_CvarRuleset = CreateConVar("sm_eclipse_ruleset", "auto", "Movement ruleset: auto, normal, or combat_surf.", FCVAR_NONE);
 	g_CvarSurfPrefix = CreateConVar("sm_eclipse_surf_prefix", "surf_", "Map-name prefix that auto-enables combat surf protections when ruleset is auto.", FCVAR_NONE);
 	g_CvarAutoSurfAirAccelerate = CreateConVar("sm_eclipse_auto_surf_airaccelerate", "100.0", "If sv_airaccelerate is at or above this value and ruleset is auto, treat the server as combat surf.", FCVAR_NONE, true, 1.0, true, 5000.0);
@@ -1858,7 +1858,7 @@ void ShowSpectatorDebugHud(int admin, int target)
 	char fastDuckStatus[8];
 	strcopy(fastDuckStatus, sizeof(fastDuckStatus), g_LastFastDuckTime[target] > 0.0 ? "seen" : "clear");
 	Format(primary, sizeof(primary),
-		"eclipse | %N\nrisk %.1f | flags %d\nnotice %.0f | kick %s | ban %s\nlast %s\n\naim snap %d/%d | lock %d/%d\nanti spin %d/%d | jitter %d/%d\nduck %s",
+		"eclipse | %N\nrisk %.1f | flags %d\nnotice %.0f | kick %s | ban %s\nlast %s\naim snap %d/%d | lock %d/%d\nanti spin %d/%d | jitter %d/%d | duck %s",
 		target,
 		score,
 		g_DetectionCount[target],
@@ -1902,7 +1902,7 @@ void ShowSpectatorDebugHud(int admin, int target)
 
 	char secondary[240];
 	Format(secondary, sizeof(secondary),
-		"fire auto %d/%d | trigger %d/%d\nshot %s\n\nnet %.1f ms | ratio %.2f\n%.0f hz | interp %d/%d | cvar %d/%d\n\nmove %.0f u | bhop %d/%d | surf %s\nview %s\np %.1f | y %.1f\n\nevidence %s",
+		"fire auto %d/%d | trigger %d/%d | shot %s\nnet %.1f ms | ratio %.2f | %.0f hz\ninterp %d/%d | cvar %d/%d\nmove %.0f u | bhop %d/%d | surf %s\nview %s | p %.1f | y %.1f\nevidence %s",
 		g_AutoShootChain[target], g_CvarAutoShootChainCount.IntValue,
 		g_TriggerChain[target], g_CvarTriggerChainCount.IntValue,
 		shotAge,
@@ -1948,10 +1948,10 @@ void ShowSpectatorDebugHud(int admin, int target)
 
 	if (g_DebugHudSyncSecondaryShadow != null)
 	{
-		SetHudTextParams(shadowX, 0.343, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(shadowX, 0.253, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_DebugHudSyncSecondaryShadow, "%s", secondary);
 	}
-	SetHudTextParams(hudX, 0.34, 0.70, 245, 248, 250, 255, 0, 0.0, 0.0, 0.0);
+	SetHudTextParams(hudX, 0.25, 0.70, 245, 248, 250, 255, 0, 0.0, 0.0, 0.0);
 	ShowSyncHudText(admin, g_DebugHudSyncSecondary, "%s", secondary);
 	g_SpectatorHudVisible[admin] = true;
 }
@@ -2304,7 +2304,7 @@ void ShowForensicHud(int admin, int suspect, int candidate, float aimError, floa
 
 	char panel[240];
 	Format(panel, sizeof(panel),
-		"forensics | %N\ncandidate %s\ntraces %d | hit %s\ncyan aim | orange path\ngreen hit | red hidden",
+		"forensics | %N\ncandidate %s\ntraces %d | hit %s\ncyan aim | orange path | green hit | red hidden",
 		suspect,
 		candidateText,
 		traceCount,
@@ -2314,12 +2314,12 @@ void ShowForensicHud(int admin, int suspect, int candidate, float aimError, floa
 
 	if (g_ForensicHudSyncShadow != null)
 	{
-		SetHudTextParams(shadowX, 0.743, 0.55, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(shadowX, 0.483, 0.55, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_ForensicHudSyncShadow, "%s", panel);
 	}
 	if (g_ForensicHudSync != null)
 	{
-		SetHudTextParams(hudX, 0.74, 0.55, 242, 248, 250, 255, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(hudX, 0.48, 0.55, 242, 248, 250, 255, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_ForensicHudSync, "%s", panel);
 	}
 	g_ForensicHudVisible[admin] = true;
