@@ -18,7 +18,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 	return APLRes_Success;
 }
 
-#define PLUGIN_VERSION "4.2.0"
+#define PLUGIN_VERSION "4.2.1"
 #define CHAT_PREFIX "\x08[\x04Eclipse\x08]"
 #define DEBUG_LEVEL_DETECTIONS 1
 #define DEBUG_LEVEL_VERBOSE 2
@@ -320,7 +320,7 @@ public void OnPluginStart()
 	g_CvarKickThreshold = CreateConVar("sm_eclipse_kick_threshold", "120.0", "Suspicion score required before Eclipse kicks a player. 0 disables kicking.", FCVAR_NONE, true, 0.0, true, 1000.0);
 	g_CvarBanThreshold = CreateConVar("sm_eclipse_ban_threshold", "0.0", "Suspicion score required before Eclipse permanently bans a player. 0 disables banning.", FCVAR_NONE, true, 0.0, true, 1000.0);
 	g_CvarRenameGotv = CreateConVar("sm_eclipse_rename_gotv", "1", "Rename CS:GO GOTV to the configured Eclipse name.", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_CvarGotvName = CreateConVar("sm_eclipse_gotv_name", "eclipse-tv", "Display name enforced on the tv_name cvar when GOTV rename is enabled.", FCVAR_NONE);
+	g_CvarGotvName = CreateConVar("sm_eclipse_gotv_name", "Eclipse Anti-Cheat", "Display name enforced on the tv_name cvar when GOTV rename is enabled.", FCVAR_NONE);
 	g_CvarForensicsEnable = CreateConVar("sm_eclipse_forensics_enable", "1", "Enable authorized spectator-only forensic overlays.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarForensicsMaxAngle = CreateConVar("sm_eclipse_forensics_max_angle", "25.0", "Maximum aim error in degrees for the nearest forensic target outline.", FCVAR_NONE, true, 1.0, true, 90.0);
 	g_CvarForensicsMaxDistance = CreateConVar("sm_eclipse_forensics_max_distance", "6000.0", "Maximum distance for forensic target outlines and aim rays.", FCVAR_NONE, true, 100.0, true, 20000.0);
@@ -1856,7 +1856,7 @@ void ShowSpectatorDebugHud(int admin, int target)
 	char fastDuckStatus[8];
 	strcopy(fastDuckStatus, sizeof(fastDuckStatus), g_LastFastDuckTime[target] > 0.0 ? "seen" : "clear");
 	Format(primary, sizeof(primary),
-		"Eclipse | %N\nRisk %.1f | flags %d | notice %.0f | kick %s | ban %s\nLast: %s\nAim: snap %d/%d | lock %d/%d\nAnti-aim: spin %d/%d | jitter %d/%d | duck %s",
+		"eclipse | %N\nrisk %.1f | flags %d\nnotice %.0f | kick %s | ban %s\nlast %s\n\naim snap %d/%d | lock %d/%d\nanti spin %d/%d | jitter %d/%d\nduck %s",
 		target,
 		score,
 		g_DetectionCount[target],
@@ -1895,22 +1895,22 @@ void ShowSpectatorDebugHud(int admin, int target)
 	float effectiveRatio = GetEffectiveClientInterpRatio(target);
 	float serverTickRate = GetServerTickRate();
 
-	char evidence[52];
+	char evidence[44];
 	CopyDebugEvidence(target, evidence, sizeof(evidence));
 
 	char secondary[384];
 	Format(secondary, sizeof(secondary),
-		"Fire: auto %d/%d | trigger %d/%d | shot %s\nNet: interp %d/%d | lerp %.1f ms | ratio %.2f | server %.0f Hz\nMove: %.0f u/s | bhop %d/%d | cvar %d/%d | surf %s\nView: %s | pitch %.1f | yaw %.1f\nEvidence: %s",
+		"fire auto %d/%d | trigger %d/%d\nshot %s\n\nnet lerp %.1f ms | ratio %.2f\nserver %.0f hz | interp %d/%d\ncvar %d/%d\n\nmove %.0f u/s | bhop %d/%d | surf %s\nview %s | p %.1f | y %.1f\n\nevidence %s",
 		g_AutoShootChain[target], g_CvarAutoShootChainCount.IntValue,
 		g_TriggerChain[target], g_CvarTriggerChainCount.IntValue,
 		shotAge,
-		g_InterpChain[target], g_CvarInterpChainCount.IntValue,
 		effectiveInterp * 1000.0,
 		effectiveRatio,
 		serverTickRate,
+		g_InterpChain[target], g_CvarInterpChainCount.IntValue,
+		g_ClientCvarInvalidChain[target], g_CvarClientCvarChainCount.IntValue,
 		GetHorizontalSpeed(target),
 		g_BhopPerfectStreak[target], g_CvarBhopChainCount.IntValue,
-		g_ClientCvarInvalidChain[target], g_CvarClientCvarChainCount.IntValue,
 		g_CombatSurfActive ? "on" : "off",
 		crosshairTarget,
 		g_LastAngles[target][0],
@@ -1936,18 +1936,18 @@ void ShowSpectatorDebugHud(int admin, int target)
 
 	if (g_DebugHudSyncPrimaryShadow != null)
 	{
-		SetHudTextParams(0.021, 0.113, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(0.663, 0.063, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_DebugHudSyncPrimaryShadow, "%s", primary);
 	}
-	SetHudTextParams(0.018, 0.11, 0.70, red, green, blue, 255, 0, 0.0, 0.0, 0.0);
+	SetHudTextParams(0.66, 0.06, 0.70, red, green, blue, 255, 0, 0.0, 0.0, 0.0);
 	ShowSyncHudText(admin, g_DebugHudSyncPrimary, "%s", primary);
 
 	if (g_DebugHudSyncSecondaryShadow != null)
 	{
-		SetHudTextParams(0.021, 0.313, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(0.663, 0.343, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_DebugHudSyncSecondaryShadow, "%s", secondary);
 	}
-	SetHudTextParams(0.018, 0.31, 0.70, 245, 248, 250, 255, 0, 0.0, 0.0, 0.0);
+	SetHudTextParams(0.66, 0.34, 0.70, 245, 248, 250, 255, 0, 0.0, 0.0, 0.0);
 	ShowSyncHudText(admin, g_DebugHudSyncSecondary, "%s", secondary);
 	g_SpectatorHudVisible[admin] = true;
 }
@@ -2300,7 +2300,7 @@ void ShowForensicHud(int admin, int suspect, int candidate, float aimError, floa
 
 	char panel[320];
 	Format(panel, sizeof(panel),
-		"Forensics | %N\nAim candidate: %s\nRecent traces: %d | last hit: %s\nCyan aim | orange impact | green hit | red occluded",
+		"forensics | %N\ncandidate %s\ntraces %d | hit %s\ncyan aim | orange path\ngreen hit | red hidden",
 		suspect,
 		candidateText,
 		traceCount,
@@ -2308,12 +2308,12 @@ void ShowForensicHud(int admin, int suspect, int candidate, float aimError, floa
 
 	if (g_ForensicHudSyncShadow != null)
 	{
-		SetHudTextParams(0.603, 0.113, 0.55, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(0.663, 0.743, 0.55, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_ForensicHudSyncShadow, "%s", panel);
 	}
 	if (g_ForensicHudSync != null)
 	{
-		SetHudTextParams(0.60, 0.11, 0.55, 242, 248, 250, 255, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(0.66, 0.74, 0.55, 242, 248, 250, 255, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_ForensicHudSync, "%s", panel);
 	}
 	g_ForensicHudVisible[admin] = true;

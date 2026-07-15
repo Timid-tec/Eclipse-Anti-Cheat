@@ -82,7 +82,7 @@ The lower panel shows:
 - bhop streak, invalid client-ConVar chain, horizontal speed, and combat-surf protection state
 - current hostile crosshair target, distance, pitch, yaw, and the latest evidence sentence
 
-The HUD uses an opaque black offset shadow behind every line. Normal risk is rendered in a bright ice-white, the notify state turns amber, and kick/ban territory turns bright coral red. Secondary diagnostics stay neutral white so they remain readable against differently colored maps.
+The compact HUD is arranged as a right-side rail with shorter lines and blank spacing between risk, fire, network, movement, and evidence groups. Its opaque black offset shadow keeps every line readable. Normal risk is rendered in a bright ice-white, the notify state turns amber, and kick/ban territory turns bright coral red. Secondary diagnostics stay neutral white, while the forensic key sits separately in the lower-right corner.
 
 The displayed lerp comes directly from the server player's `m_fLerpTime`, which is the value maintained by the Source engine for lag compensation. Queried client settings are kept for validation and detailed evidence. If that engine property is unavailable, Eclipse falls back to `max(cl_interp, cl_interp_ratio / cl_updaterate)` while mirroring the engine's updaterate and ratio clamp rules. The displayed Hertz always comes from the server's `GetTickInterval()`, not the client's requested updaterate.
 
@@ -109,17 +109,26 @@ The collision hull comes from the server entity. The smaller head, chest, and pe
 Suppose you are spectating `ExamplePlayer` and they repeatedly snap and fire on newly acquired targets. The HUD could show:
 
 ```text
-Eclipse | ExamplePlayer
-Risk 22.0 | flags 1 | notice 40 | kick 120 | ban off
-Last: aim_snap 0.4s ago
-Aim: snap 0/3 | lock 1/3
-Anti-aim: spin 0/2 | jitter 1/4 | duck clear
+eclipse | ExamplePlayer
+risk 22.0 | flags 1
+notice 40 | kick 120 | ban off
+last aim_snap 0.4s ago
 
-Fire: auto 2/3 | trigger 1/4 | shot 0.08s
-Net: interp 0/2 | lerp 31.3 ms | ratio 2.00 | server 64 Hz
-Move: 487 u/s | bhop 0/12 | cvar 0/2 | surf on
-View: EnemyPlayer 734u | pitch -2.4 | yaw 91.7
-Evidence: Repeated 42 degree snap onto EnemyPlayer...
+aim snap 0/3 | lock 1/3
+anti spin 0/2 | jitter 1/4
+duck clear
+
+fire auto 2/3 | trigger 1/4
+shot 0.08s
+
+net lerp 31.3 ms | ratio 2.00
+server 64 hz | interp 0/2
+cvar 0/2
+
+move 487 u/s | bhop 0/12 | surf on
+view EnemyPlayer 734u | p -2.4 | y 91.7
+
+evidence Repeated 42 degree snap...
 ```
 
 The `aim_snap` chain reset to `0/3` because it just completed and added `22` suspicion. `auto 2/3` means two suspicious autoshoot samples have occurred inside the chain window but no autoshoot score has been added yet. Because the server is in surf-safe mode, the bhop detector is suppressed even though the player is moving faster than normal competitive speed.
