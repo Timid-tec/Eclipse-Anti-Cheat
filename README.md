@@ -6,7 +6,9 @@ It includes:
 
 - invalid eye-angle detection for common anti-aim packets
 - impossible fast-duck command detection that is independent of surf physics
-- rotating invalid client-ConVar audits with repeated-response confirmation
+- repeated backward user-command reuse detection with timeout-safe continuity resets
+- sustained impossible command-rate detection with burst credit and latency suppression
+- randomized invalid client-ConVar audit passes with repeated-response confirmation
 - repeated anti-aim jitter detection
 - sustained spin-bot detection based on repeated high-speed yaw rotation
 - repeated aim-snap detection
@@ -79,6 +81,7 @@ The lower panel shows:
 
 - autoshoot and triggerbot chains plus time since the last real `weapon_fire` event
 - interpolation chain, engine-reported lerp, server-clamped ratio, and actual server tick rate
+- backward user-command reuse and exhausted command-rate credit chains
 - bhop streak, invalid client-ConVar chain, horizontal speed, and combat-surf protection state
 - current hostile crosshair target, distance, pitch, yaw, and the latest evidence sentence
 
@@ -120,6 +123,7 @@ anti spin 0/2 | jitter 1/4 | duck clear
 fire auto 2/3 | trigger 1/4 | shot 0.08s
 net 31.3 ms | ratio 2.00 | 64 hz
 interp 0/2 | cvar 0/2
+reuse 0/2 | rate 0/30
 move 487 u | bhop 0/12 | surf on
 view EnemyPlayer 734u | p -2.4 | y 91.7
 evidence Repeated 42 degree snap...
@@ -144,7 +148,9 @@ When `sm_eclipse_ruleset` is `auto`, the plugin switches into combat-surf-safe h
 - the current map starts with `surf_`
 - `sv_airaccelerate` is at or above `sm_eclipse_auto_surf_airaccelerate`
 
-In that mode, movement-based bhop macro checks are disabled so surf ramps, teleports, and high-speed movement do not create false positives. Fast-duck, invalid-ConVar, networking, aim, and anti-aim checks remain active because they do not classify legal surf acceleration as cheating.
+In that mode, movement-based bhop macro checks are disabled so surf ramps, teleports, and high-speed movement do not create false positives. Fast-duck, user-command integrity, command-rate, invalid-ConVar, networking, aim, and anti-aim checks remain active because they do not classify legal surf acceleration as cheating.
+
+The command-rate detector measures how quickly user commands consume server-tick credit, not how quickly the player moves. It allows two seconds of burst credit plus a five-percent refill margin for normal timing variance, records a latency baseline before testing, discards evidence when outgoing latency changes sharply, and never slows, blocks, or rewrites the player's commands. User-command reuse tracking also resets on spawn, death, invalid command numbers, and one-second command gaps.
 
 The aiming and anti-aim checks stay active on combat surf servers, but the movement heuristics are intentionally conservative so Eclipse does not confuse surf routing for scripting.
 
@@ -153,6 +159,10 @@ The aiming and anti-aim checks stay active on combat surf servers, but the movem
 Eclipse's detector design was reviewed against [Little Anti-Cheat v1.7.4_3](https://github.com/J-Tanzanite/Little-Anti-Cheat/releases/tag/v1.7.4_3) by J_Tanzanite. The fast-duck signal, invalid client-ConVar auditing, no-lerp guard, and bhop air-time safeguard were informed by that project and independently integrated into Eclipse's evidence and scoring model.
 
 Eclipse intentionally does not inherit Little Anti-Cheat's tick-count mutation, broad movement assumptions, immediate invalid-ConVar bans, or query-timeout punishment. Those choices reduce interference and false positives on high-speed CS:GO combat-surf servers. Little Anti-Cheat is archived and GPL-licensed; consult its repository for its original implementation and terms.
+
+Eclipse was also reviewed against [SMAC](https://github.com/srcdslab/sm-plugin-SMAC) by the SMAC authors and srcdslab contributors. Eclipse independently adapts three architectural ideas: continuity-aware old user-command detection, tick-credit command-rate analysis, and shuffled client-ConVar audit order.
+
+The integration deliberately differs from SMAC for combat-surf safety. Eclipse requires scored chains instead of acting on one command, does not mutate tick counts or random seeds, does not block excess commands, resets continuity after timeouts and life transitions, and does not import broad command blocking, wallhack entity suppression, or legacy cheat-ConVar signature lists. SMAC remains GPLv3; its repository contains the original modular implementation and license.
 
 ## Performance
 
@@ -163,7 +173,8 @@ Eclipse keeps full command-tick accuracy for target acquisition while minimizing
 - command angles are reused directly instead of querying eye angles from the engine a second time
 - target traces are skipped when every target-based detector is disabled and debug mode is off
 - bhop velocity and server-bhop checks run only on a real grounded jump press
-- invalid client-ConVar audits query only one rotating setting per player every ten seconds, ignore failed queries, and pause after server-side `sv_cheats` changes
+- invalid client-ConVar audits query one setting per player every ten seconds, shuffle each complete pass, ignore failed queries, and pause after server-side `sv_cheats` changes
+- command-rate credit is replenished on demand from engine time with no additional repeating timer; latency is sampled once when the budget initializes and again only after credit is exhausted
 - detector enable states are cached and refreshed through ConVar change hooks rather than queried repeatedly per tick
 - the spectator HUD exits immediately when debug mode is off
 - spectator forensics allocate at most one private glow entity per authorized viewer and retain only ten short-lived impact records per watched player

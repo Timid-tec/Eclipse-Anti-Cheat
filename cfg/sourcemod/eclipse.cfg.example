@@ -54,7 +54,24 @@ sm_eclipse_detect_fastduck "1"
 sm_eclipse_fastduck_score "65.0"
 sm_eclipse_fastduck_cooldown "15.0"
 
-// Rotating audit of cheat-protected client rendering and sound ConVars.
+// Repeated backward command numbers during an uninterrupted alive command
+// stream. Timeouts, spawn, death, and invalid command numbers reset tracking.
+sm_eclipse_detect_usercmd_reuse "1"
+sm_eclipse_usercmd_reuse_chain_window "10.0"
+sm_eclipse_usercmd_reuse_chain_count "2"
+sm_eclipse_usercmd_reuse_score "60.0"
+
+// Sustained command throughput above the server tick rate. This uses command
+// credit, not player velocity, and is safe for legal combat-surf acceleration.
+sm_eclipse_detect_command_rate "1"
+sm_eclipse_command_rate_burst_seconds "2.0"
+sm_eclipse_command_rate_latency_tolerance "0.010"
+sm_eclipse_command_rate_chain_window "3.0"
+sm_eclipse_command_rate_chain_count "30"
+sm_eclipse_command_rate_score "45.0"
+sm_eclipse_command_rate_cooldown "30.0"
+
+// Randomized complete-pass audit of cheat-protected client rendering and sound ConVars.
 // Failed or unsupported queries are ignored rather than scored. Audits pause
 // for 30 seconds after the server changes sv_cheats.
 sm_eclipse_detect_client_cvars "1"
