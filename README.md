@@ -82,7 +82,9 @@ The lower panel shows:
 - bhop streak, invalid client-ConVar chain, horizontal speed, and combat-surf protection state
 - current hostile crosshair target, distance, pitch, yaw, and the latest evidence sentence
 
-The compact HUD is arranged inside the right-side safe area with shorter lines and blank spacing between risk, fire, network, movement, and evidence groups. The rail begins far enough inside the screen and uses conservatively sized messages so it remains visible on narrow and 4:3 resolutions. Its opaque black offset shadow keeps every line readable. Normal risk is rendered in a bright ice-white, the notify state turns amber, and kick/ban territory turns bright coral red. Secondary diagnostics stay neutral white, while the forensic key sits separately in the lower-right corner.
+The compact HUD starts near the center and flows left-to-right across the right half, with blank spacing between risk, fire, network, movement, and evidence groups. Its opaque black offset shadow keeps every line readable. Normal risk is rendered in a bright ice-white, the notify state turns amber, and kick/ban territory turns bright coral red. Secondary diagnostics stay neutral white, while the forensic key sits separately in the lower-right corner.
+
+`sm_eclipse_hud_x` controls the horizontal start position and defaults to `0.42`. Lower it toward `0.35` if a narrow resolution or custom HUD scale still wraps a line; the change takes effect immediately after the cvar is updated or the Eclipse config is reloaded.
 
 The displayed lerp comes directly from the server player's `m_fLerpTime`, which is the value maintained by the Source engine for lag compensation. Queried client settings are kept for validation and detailed evidence. If that engine property is unavailable, Eclipse falls back to `max(cl_interp, cl_interp_ratio / cl_updaterate)` while mirroring the engine's updaterate and ratio clamp rules. The displayed Hertz always comes from the server's `GetTickInterval()`, not the client's requested updaterate.
 

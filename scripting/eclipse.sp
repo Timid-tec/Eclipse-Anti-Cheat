@@ -18,7 +18,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 	return APLRes_Success;
 }
 
-#define PLUGIN_VERSION "4.2.2"
+#define PLUGIN_VERSION "4.2.3"
 #define CHAT_PREFIX "\x08[\x04Eclipse\x08]"
 #define DEBUG_LEVEL_DETECTIONS 1
 #define DEBUG_LEVEL_VERBOSE 2
@@ -79,6 +79,7 @@ public Plugin myinfo =
 
 ConVar g_CvarEnable = null;
 ConVar g_CvarDebug = null;
+ConVar g_CvarHudX = null;
 ConVar g_CvarRuleset = null;
 ConVar g_CvarSurfPrefix = null;
 ConVar g_CvarAutoSurfAirAccelerate = null;
@@ -312,6 +313,7 @@ public void OnPluginStart()
 {
 	g_CvarEnable = CreateConVar("sm_eclipse_enable", "1", "Enable or disable Eclipse.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarDebug = CreateConVar("sm_eclipse_debug", "0", "Debug output level. 0=off, 1=server detections, 2=server detections plus admin chat.", FCVAR_NONE, true, 0.0, true, 2.0);
+	g_CvarHudX = CreateConVar("sm_eclipse_hud_x", "0.42", "Horizontal start position of the spectator HUD. Lower this value if text wraps vertically.", FCVAR_NONE, true, 0.0, true, 0.75);
 	g_CvarRuleset = CreateConVar("sm_eclipse_ruleset", "auto", "Movement ruleset: auto, normal, or combat_surf.", FCVAR_NONE);
 	g_CvarSurfPrefix = CreateConVar("sm_eclipse_surf_prefix", "surf_", "Map-name prefix that auto-enables combat surf protections when ruleset is auto.", FCVAR_NONE);
 	g_CvarAutoSurfAirAccelerate = CreateConVar("sm_eclipse_auto_surf_airaccelerate", "100.0", "If sv_airaccelerate is at or above this value and ruleset is auto, treat the server as combat surf.", FCVAR_NONE, true, 1.0, true, 5000.0);
@@ -1933,21 +1935,23 @@ void ShowSpectatorDebugHud(int admin, int target)
 		green = 224;
 		blue = 110;
 	}
+	float hudX = g_CvarHudX.FloatValue;
+	float shadowX = hudX + 0.003;
 
 	if (g_DebugHudSyncPrimaryShadow != null)
 	{
-		SetHudTextParams(0.563, 0.063, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(shadowX, 0.063, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_DebugHudSyncPrimaryShadow, "%s", primary);
 	}
-	SetHudTextParams(0.56, 0.06, 0.70, red, green, blue, 255, 0, 0.0, 0.0, 0.0);
+	SetHudTextParams(hudX, 0.06, 0.70, red, green, blue, 255, 0, 0.0, 0.0, 0.0);
 	ShowSyncHudText(admin, g_DebugHudSyncPrimary, "%s", primary);
 
 	if (g_DebugHudSyncSecondaryShadow != null)
 	{
-		SetHudTextParams(0.563, 0.343, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(shadowX, 0.343, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_DebugHudSyncSecondaryShadow, "%s", secondary);
 	}
-	SetHudTextParams(0.56, 0.34, 0.70, 245, 248, 250, 255, 0, 0.0, 0.0, 0.0);
+	SetHudTextParams(hudX, 0.34, 0.70, 245, 248, 250, 255, 0, 0.0, 0.0, 0.0);
 	ShowSyncHudText(admin, g_DebugHudSyncSecondary, "%s", secondary);
 	g_SpectatorHudVisible[admin] = true;
 }
@@ -2305,15 +2309,17 @@ void ShowForensicHud(int admin, int suspect, int candidate, float aimError, floa
 		candidateText,
 		traceCount,
 		hitText);
+	float hudX = g_CvarHudX.FloatValue;
+	float shadowX = hudX + 0.003;
 
 	if (g_ForensicHudSyncShadow != null)
 	{
-		SetHudTextParams(0.563, 0.743, 0.55, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(shadowX, 0.743, 0.55, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_ForensicHudSyncShadow, "%s", panel);
 	}
 	if (g_ForensicHudSync != null)
 	{
-		SetHudTextParams(0.56, 0.74, 0.55, 242, 248, 250, 255, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(hudX, 0.74, 0.55, 242, 248, 250, 255, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_ForensicHudSync, "%s", panel);
 	}
 	g_ForensicHudVisible[admin] = true;
