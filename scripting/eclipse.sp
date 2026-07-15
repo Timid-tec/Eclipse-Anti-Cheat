@@ -18,7 +18,7 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 	return APLRes_Success;
 }
 
-#define PLUGIN_VERSION "4.2.1"
+#define PLUGIN_VERSION "4.2.2"
 #define CHAT_PREFIX "\x08[\x04Eclipse\x08]"
 #define DEBUG_LEVEL_DETECTIONS 1
 #define DEBUG_LEVEL_VERBOSE 2
@@ -1852,7 +1852,7 @@ void ShowSpectatorDebugHud(int admin, int target)
 		strcopy(lastDetection, sizeof(lastDetection), "none");
 	}
 
-	char primary[384];
+	char primary[240];
 	char fastDuckStatus[8];
 	strcopy(fastDuckStatus, sizeof(fastDuckStatus), g_LastFastDuckTime[target] > 0.0 ? "seen" : "clear");
 	Format(primary, sizeof(primary),
@@ -1880,7 +1880,7 @@ void ShowSpectatorDebugHud(int admin, int target)
 		strcopy(shotAge, sizeof(shotAge), "none");
 	}
 
-	char crosshairTarget[48];
+	char crosshairTarget[28];
 	int aimedAt = g_CurrentCrosshairTarget[target];
 	if (IsHostileTarget(target, aimedAt))
 	{
@@ -1895,12 +1895,12 @@ void ShowSpectatorDebugHud(int admin, int target)
 	float effectiveRatio = GetEffectiveClientInterpRatio(target);
 	float serverTickRate = GetServerTickRate();
 
-	char evidence[44];
+	char evidence[28];
 	CopyDebugEvidence(target, evidence, sizeof(evidence));
 
-	char secondary[384];
+	char secondary[240];
 	Format(secondary, sizeof(secondary),
-		"fire auto %d/%d | trigger %d/%d\nshot %s\n\nnet lerp %.1f ms | ratio %.2f\nserver %.0f hz | interp %d/%d\ncvar %d/%d\n\nmove %.0f u/s | bhop %d/%d | surf %s\nview %s | p %.1f | y %.1f\n\nevidence %s",
+		"fire auto %d/%d | trigger %d/%d\nshot %s\n\nnet %.1f ms | ratio %.2f\n%.0f hz | interp %d/%d | cvar %d/%d\n\nmove %.0f u | bhop %d/%d | surf %s\nview %s\np %.1f | y %.1f\n\nevidence %s",
 		g_AutoShootChain[target], g_CvarAutoShootChainCount.IntValue,
 		g_TriggerChain[target], g_CvarTriggerChainCount.IntValue,
 		shotAge,
@@ -1936,18 +1936,18 @@ void ShowSpectatorDebugHud(int admin, int target)
 
 	if (g_DebugHudSyncPrimaryShadow != null)
 	{
-		SetHudTextParams(0.663, 0.063, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(0.563, 0.063, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_DebugHudSyncPrimaryShadow, "%s", primary);
 	}
-	SetHudTextParams(0.66, 0.06, 0.70, red, green, blue, 255, 0, 0.0, 0.0, 0.0);
+	SetHudTextParams(0.56, 0.06, 0.70, red, green, blue, 255, 0, 0.0, 0.0, 0.0);
 	ShowSyncHudText(admin, g_DebugHudSyncPrimary, "%s", primary);
 
 	if (g_DebugHudSyncSecondaryShadow != null)
 	{
-		SetHudTextParams(0.663, 0.343, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(0.563, 0.343, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_DebugHudSyncSecondaryShadow, "%s", secondary);
 	}
-	SetHudTextParams(0.66, 0.34, 0.70, 245, 248, 250, 255, 0, 0.0, 0.0, 0.0);
+	SetHudTextParams(0.56, 0.34, 0.70, 245, 248, 250, 255, 0, 0.0, 0.0, 0.0);
 	ShowSyncHudText(admin, g_DebugHudSyncSecondary, "%s", secondary);
 	g_SpectatorHudVisible[admin] = true;
 }
@@ -2264,7 +2264,7 @@ void SendForensicBeam(int admin, const float start[3], const float end[3], const
 void ShowForensicHud(int admin, int suspect, int candidate, float aimError, float targetDistance,
 	bool targetVisible, int traceCount, int lastHitTrace)
 {
-	char candidateText[96];
+	char candidateText[52];
 	if (IsHostileTarget(suspect, candidate))
 	{
 		Format(candidateText, sizeof(candidateText), "%N | %.2f deg | %.0fu | %s",
@@ -2278,7 +2278,7 @@ void ShowForensicHud(int admin, int suspect, int candidate, float aimError, floa
 		Format(candidateText, sizeof(candidateText), "none within %.0f deg", g_CvarForensicsMaxAngle.FloatValue);
 	}
 
-	char hitText[96];
+	char hitText[52];
 	if (lastHitTrace >= 0)
 	{
 		char hitgroup[24];
@@ -2298,7 +2298,7 @@ void ShowForensicHud(int admin, int suspect, int candidate, float aimError, floa
 		strcopy(hitText, sizeof(hitText), "none");
 	}
 
-	char panel[320];
+	char panel[240];
 	Format(panel, sizeof(panel),
 		"forensics | %N\ncandidate %s\ntraces %d | hit %s\ncyan aim | orange path\ngreen hit | red hidden",
 		suspect,
@@ -2308,12 +2308,12 @@ void ShowForensicHud(int admin, int suspect, int candidate, float aimError, floa
 
 	if (g_ForensicHudSyncShadow != null)
 	{
-		SetHudTextParams(0.663, 0.743, 0.55, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(0.563, 0.743, 0.55, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_ForensicHudSyncShadow, "%s", panel);
 	}
 	if (g_ForensicHudSync != null)
 	{
-		SetHudTextParams(0.66, 0.74, 0.55, 242, 248, 250, 255, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(0.56, 0.74, 0.55, 242, 248, 250, 255, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_ForensicHudSync, "%s", panel);
 	}
 	g_ForensicHudVisible[admin] = true;

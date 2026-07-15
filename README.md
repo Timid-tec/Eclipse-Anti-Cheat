@@ -82,7 +82,7 @@ The lower panel shows:
 - bhop streak, invalid client-ConVar chain, horizontal speed, and combat-surf protection state
 - current hostile crosshair target, distance, pitch, yaw, and the latest evidence sentence
 
-The compact HUD is arranged as a right-side rail with shorter lines and blank spacing between risk, fire, network, movement, and evidence groups. Its opaque black offset shadow keeps every line readable. Normal risk is rendered in a bright ice-white, the notify state turns amber, and kick/ban territory turns bright coral red. Secondary diagnostics stay neutral white, while the forensic key sits separately in the lower-right corner.
+The compact HUD is arranged inside the right-side safe area with shorter lines and blank spacing between risk, fire, network, movement, and evidence groups. The rail begins far enough inside the screen and uses conservatively sized messages so it remains visible on narrow and 4:3 resolutions. Its opaque black offset shadow keeps every line readable. Normal risk is rendered in a bright ice-white, the notify state turns amber, and kick/ban territory turns bright coral red. Secondary diagnostics stay neutral white, while the forensic key sits separately in the lower-right corner.
 
 The displayed lerp comes directly from the server player's `m_fLerpTime`, which is the value maintained by the Source engine for lag compensation. Queried client settings are kept for validation and detailed evidence. If that engine property is unavailable, Eclipse falls back to `max(cl_interp, cl_interp_ratio / cl_updaterate)` while mirroring the engine's updaterate and ratio clamp rules. The displayed Hertz always comes from the server's `GetTickInterval()`, not the client's requested updaterate.
 
@@ -121,12 +121,12 @@ duck clear
 fire auto 2/3 | trigger 1/4
 shot 0.08s
 
-net lerp 31.3 ms | ratio 2.00
-server 64 hz | interp 0/2
-cvar 0/2
+net 31.3 ms | ratio 2.00
+64 hz | interp 0/2 | cvar 0/2
 
-move 487 u/s | bhop 0/12 | surf on
-view EnemyPlayer 734u | p -2.4 | y 91.7
+move 487 u | bhop 0/12 | surf on
+view EnemyPlayer 734u
+p -2.4 | y 91.7
 
 evidence Repeated 42 degree snap...
 ```
