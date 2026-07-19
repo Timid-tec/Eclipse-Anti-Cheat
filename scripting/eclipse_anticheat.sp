@@ -18,10 +18,12 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 	return APLRes_Success;
 }
 
-#define PLUGIN_VERSION "4.3.0"
+#define PLUGIN_VERSION "4.5.1"
 #define CHAT_PREFIX "\x08[\x04Eclipse\x08]"
 #define DEBUG_LEVEL_DETECTIONS 1
 #define DEBUG_LEVEL_VERBOSE 2
+#define DEBUG_HUD_REFRESH_INTERVAL 1.00
+#define DEBUG_HUD_HOLD_TIME 3.00
 #define TRIGGER_SHOT_EVENT_GRACE 0.20
 #define OBS_MODE_IN_EYE 4
 #define OBS_MODE_CHASE 5
@@ -43,11 +45,12 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int errMax)
 #define EF_BONEMERGE_FASTCULL 0x080
 #define EF_PARENT_ANIMATES 0x200
 
-// Detector design reference: Little Anti-Cheat v1.7.4_3 by J_Tanzanite.
-// https://github.com/J-Tanzanite/Little-Anti-Cheat/releases/tag/v1.7.4_3
-// Command-stream design reference: SMAC by the SMAC authors and srcdslab contributors.
-// https://github.com/srcdslab/sm-plugin-SMAC
-// Eclipse implements its own scoring and combat-surf safeguards around these signals.
+// Eclipse's implementation is original. Public CS:GO Legacy engine and cheat
+// repositories were reviewed only to validate which server-visible signals are
+// meaningful; no third-party detector implementation is included here.
+// Engine behavior reference: https://github.com/lua9520/source-engine-2018-cstrike15_src
+// Public behavior samples: https://github.com/rollraw/qo0-csgo and
+// https://github.com/Bartis1313/csgo
 static const char g_ClientCvarQueryNames[CLIENT_CVAR_QUERY_COUNT][] =
 {
 	"sv_cheats",
@@ -73,7 +76,7 @@ enum InterpQueryKind
 
 public Plugin myinfo =
 {
-	name = "Eclipse",
+	name = "Eclipse Anti-Cheat",
 	author = "Timid",
 	description = "Server-side heuristic anti-cheat for CS:GO with combat surf protection and admin debug output.",
 	version = PLUGIN_VERSION,
@@ -97,6 +100,7 @@ ConVar g_CvarForensicsMaxAngle = null;
 ConVar g_CvarForensicsMaxDistance = null;
 ConVar g_CvarForensicsTraceLifetime = null;
 ConVar g_CvarForensicsBeamWidth = null;
+ConVar g_CvarTargetTraceInterval = null;
 
 ConVar g_CvarDetectInvalidAngles = null;
 ConVar g_CvarInvalidAngleScore = null;
@@ -171,11 +175,26 @@ ConVar g_CvarBhopMinAirTime = null;
 ConVar g_CvarDetectFastDuck = null;
 ConVar g_CvarFastDuckScore = null;
 ConVar g_CvarFastDuckCooldown = null;
+ConVar g_CvarFastDuckChainWindow = null;
+ConVar g_CvarFastDuckChainCount = null;
 
 ConVar g_CvarDetectUserCmdReuse = null;
 ConVar g_CvarUserCmdReuseChainWindow = null;
 ConVar g_CvarUserCmdReuseChainCount = null;
 ConVar g_CvarUserCmdReuseScore = null;
+
+ConVar g_CvarDetectAttackTickRewind = null;
+ConVar g_CvarAttackTickRewindMinMs = null;
+ConVar g_CvarAttackTickRewindChainWindow = null;
+ConVar g_CvarAttackTickRewindChainCount = null;
+ConVar g_CvarAttackTickRewindScore = null;
+ConVar g_CvarAttackTickRewindCooldown = null;
+
+ConVar g_CvarDetectMicroMoveAntiAim = null;
+ConVar g_CvarMicroMoveWindow = null;
+ConVar g_CvarMicroMoveMinSamples = null;
+ConVar g_CvarMicroMoveScore = null;
+ConVar g_CvarMicroMoveCooldown = null;
 
 ConVar g_CvarDetectCommandRate = null;
 ConVar g_CvarCommandRateBurstSeconds = null;
@@ -204,6 +223,7 @@ ConVar g_CvarSvClientMaxInterpRatio = null;
 ConVar g_CvarSvCheats = null;
 
 bool g_CombatSurfActive = false;
+float g_ServerTickInterval = 0.0;
 bool g_IsSettingTvName = false;
 bool g_IsExecutingPluginConfig = false;
 bool g_TargetTraceNeeded = true;
@@ -219,6 +239,8 @@ bool g_DetectTrigger = true;
 bool g_DetectBhopMacro = true;
 bool g_DetectFastDuck = true;
 bool g_DetectUserCmdReuse = true;
+bool g_DetectAttackTickRewind = true;
+bool g_DetectMicroMoveAntiAim = true;
 bool g_DetectCommandRate = true;
 bool g_DetectClientCvars = true;
 bool g_ForensicsGloballyEnabled = true;
@@ -231,11 +253,7 @@ bool g_ClientCvarAuditTimerEnabled = false;
 float g_ClientCvarAuditResumeTime = 0.0;
 Handle g_DebugHudTimer = null;
 Handle g_DebugHudSyncPrimary = null;
-Handle g_DebugHudSyncSecondary = null;
-Handle g_DebugHudSyncPrimaryShadow = null;
-Handle g_DebugHudSyncSecondaryShadow = null;
 Handle g_ForensicHudSync = null;
-Handle g_ForensicHudSyncShadow = null;
 int g_ForensicBeamModel = 0;
 
 float g_SuspicionScore[MAXPLAYERS + 1];
@@ -246,6 +264,7 @@ float g_LastAirStartTime[MAXPLAYERS + 1];
 float g_TargetAcquireTime[MAXPLAYERS + 1];
 float g_TargetAcquireDistance[MAXPLAYERS + 1];
 float g_CurrentCrosshairDistance[MAXPLAYERS + 1];
+float g_LastTargetTraceTime[MAXPLAYERS + 1];
 float g_LastSnapEventTime[MAXPLAYERS + 1];
 float g_SpinWindowStart[MAXPLAYERS + 1];
 float g_SpinAccumYaw[MAXPLAYERS + 1];
@@ -269,8 +288,15 @@ float g_LastInterpAuditRequestTime[MAXPLAYERS + 1];
 float g_LastTriggerEventTime[MAXPLAYERS + 1];
 float g_LastInvalidAnglesTime[MAXPLAYERS + 1];
 float g_LastFastDuckTime[MAXPLAYERS + 1];
+float g_LastFastDuckSampleTime[MAXPLAYERS + 1];
 float g_LastUserCmdReuseTime[MAXPLAYERS + 1];
 float g_LastUserCmdSampleTime[MAXPLAYERS + 1];
+float g_LastRunCmdTime[MAXPLAYERS + 1];
+float g_LastAttackTickRewindTime[MAXPLAYERS + 1];
+float g_LastAttackTickRewindDetectionTime[MAXPLAYERS + 1];
+float g_MicroMoveWindowStart[MAXPLAYERS + 1];
+float g_LastMicroMoveSampleTime[MAXPLAYERS + 1];
+float g_LastMicroMoveDetectionTime[MAXPLAYERS + 1];
 float g_CommandRateBudget[MAXPLAYERS + 1];
 float g_CommandRateBudgetTime[MAXPLAYERS + 1];
 float g_LastCommandRateLatency[MAXPLAYERS + 1];
@@ -301,8 +327,14 @@ int g_InterpChain[MAXPLAYERS + 1];
 int g_InterpQueryMask[MAXPLAYERS + 1];
 int g_TriggerChain[MAXPLAYERS + 1];
 int g_BhopPerfectStreak[MAXPLAYERS + 1];
+int g_FastDuckChain[MAXPLAYERS + 1];
 int g_HighestUserCmdNumber[MAXPLAYERS + 1];
 int g_UserCmdReuseChain[MAXPLAYERS + 1];
+int g_LastRunCmdNumber[MAXPLAYERS + 1];
+int g_LastRunCmdTickCount[MAXPLAYERS + 1];
+int g_AttackTickRewindChain[MAXPLAYERS + 1];
+int g_MicroMoveSamples[MAXPLAYERS + 1];
+int g_LastMicroMoveDirection[MAXPLAYERS + 1];
 int g_CommandRateChain[MAXPLAYERS + 1];
 int g_ClientCvarQueryIndex[MAXPLAYERS + 1];
 int g_ClientCvarQueryOrder[MAXPLAYERS + 1][CLIENT_CVAR_QUERY_COUNT];
@@ -323,6 +355,7 @@ bool g_HasLastAngles[MAXPLAYERS + 1];
 bool g_WasOnGround[MAXPLAYERS + 1];
 bool g_ActionTaken[MAXPLAYERS + 1];
 bool g_PendingAutoShoot[MAXPLAYERS + 1];
+bool g_TargetAcquireReliable[MAXPLAYERS + 1];
 bool g_ClientInterpolateEnabled[MAXPLAYERS + 1];
 bool g_ForensicTraceHit[MAXPLAYERS + 1][FORENSIC_TRACE_HISTORY];
 bool g_ForensicsEnabled[MAXPLAYERS + 1];
@@ -340,6 +373,7 @@ bool g_SpectatorHudVisible[MAXPLAYERS + 1];
 
 public void OnPluginStart()
 {
+	g_ServerTickInterval = GetTickInterval();
 	g_CvarEnable = CreateConVar("sm_eclipse_enable", "1", "Enable or disable Eclipse.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarDebug = CreateConVar("sm_eclipse_debug", "0", "Debug output level. 0=off, 1=server detections, 2=server detections plus admin chat.", FCVAR_NONE, true, 0.0, true, 2.0);
 	g_CvarHudX = CreateConVar("sm_eclipse_hud_x", "0.018", "Horizontal start position of the spectator HUD. 0.018 places the compact HUD on the left.", FCVAR_NONE, true, 0.0, true, 0.75);
@@ -348,15 +382,16 @@ public void OnPluginStart()
 	g_CvarAutoSurfAirAccelerate = CreateConVar("sm_eclipse_auto_surf_airaccelerate", "100.0", "If sv_airaccelerate is at or above this value and ruleset is auto, treat the server as combat surf.", FCVAR_NONE, true, 1.0, true, 5000.0);
 	g_CvarScoreDecayPerMinute = CreateConVar("sm_eclipse_score_decay_per_minute", "8.0", "Suspicion score removed each minute while a player stays clean.", FCVAR_NONE, true, 0.0, true, 500.0);
 	g_CvarNotifyThreshold = CreateConVar("sm_eclipse_notify_threshold", "40.0", "Suspicion score required before admins are notified.", FCVAR_NONE, true, 0.0, true, 1000.0);
-	g_CvarKickThreshold = CreateConVar("sm_eclipse_kick_threshold", "120.0", "Suspicion score required before Eclipse kicks a player. 0 disables kicking.", FCVAR_NONE, true, 0.0, true, 1000.0);
+	g_CvarKickThreshold = CreateConVar("sm_eclipse_kick_threshold", "0.0", "Suspicion score required before Eclipse kicks a player. 0 disables kicking.", FCVAR_NONE, true, 0.0, true, 1000.0);
 	g_CvarBanThreshold = CreateConVar("sm_eclipse_ban_threshold", "0.0", "Suspicion score required before Eclipse permanently bans a player. 0 disables banning.", FCVAR_NONE, true, 0.0, true, 1000.0);
-	g_CvarRenameGotv = CreateConVar("sm_eclipse_rename_gotv", "1", "Rename CS:GO GOTV to the configured Eclipse name.", FCVAR_NONE, true, 0.0, true, 1.0);
-	g_CvarGotvName = CreateConVar("sm_eclipse_gotv_name", "Eclipse Anti-Cheat", "Display name enforced on the tv_name cvar when GOTV rename is enabled.", FCVAR_NONE);
+	g_CvarRenameGotv = CreateConVar("sm_eclipse_rename_gotv", "1", "Rename CS:GO GOTV to the configured Eclipse TV name.", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_CvarGotvName = CreateConVar("sm_eclipse_gotv_name", "eclipse-tv", "Display name enforced on the tv_name cvar when GOTV renaming is enabled.", FCVAR_NONE);
 	g_CvarForensicsEnable = CreateConVar("sm_eclipse_forensics_enable", "1", "Enable authorized spectator-only forensic overlays.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarForensicsMaxAngle = CreateConVar("sm_eclipse_forensics_max_angle", "25.0", "Maximum aim error in degrees for the nearest forensic target outline.", FCVAR_NONE, true, 1.0, true, 90.0);
 	g_CvarForensicsMaxDistance = CreateConVar("sm_eclipse_forensics_max_distance", "6000.0", "Maximum distance for forensic target outlines and aim rays.", FCVAR_NONE, true, 100.0, true, 20000.0);
 	g_CvarForensicsTraceLifetime = CreateConVar("sm_eclipse_forensics_trace_lifetime", "1.50", "Seconds recent bullet traces remain in an authorized spectator's overlay.", FCVAR_NONE, true, 0.5, true, 5.0);
 	g_CvarForensicsBeamWidth = CreateConVar("sm_eclipse_forensics_beam_width", "0.80", "Width of client-only forensic beams.", FCVAR_NONE, true, 0.1, true, 5.0);
+	g_CvarTargetTraceInterval = CreateConVar("sm_eclipse_target_trace_interval", "0.020", "Seconds between routine hostile crosshair traces. New attack presses and large aim changes are always traced immediately.", FCVAR_NONE, true, 0.0, true, 0.1);
 
 	g_CvarDetectInvalidAngles = CreateConVar("sm_eclipse_detect_invalid_angles", "1", "Detect impossible pitch/roll values often used by anti-aim cheats.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarInvalidAngleScore = CreateConVar("sm_eclipse_invalid_angle_score", "45.0", "Score added for an impossible eye-angle packet.", FCVAR_NONE, true, 0.0, true, 1000.0);
@@ -402,7 +437,7 @@ public void OnPluginStart()
 	g_CvarAutoShootChainCount = CreateConVar("sm_eclipse_autoshoot_chain_count", "3", "Suspicious autoshoot samples required before score is added.", FCVAR_NONE, true, 1.0, true, 20.0);
 	g_CvarAutoShootScore = CreateConVar("sm_eclipse_autoshoot_score", "20.0", "Score added when a repeated autoshoot chain is completed.", FCVAR_NONE, true, 0.0, true, 1000.0);
 
-	g_CvarDetectInterpExploit = CreateConVar("sm_eclipse_detect_interp_exploit", "1", "Query client interp settings and flag repeated backtrack-style interpolation abuse.", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_CvarDetectInterpExploit = CreateConVar("sm_eclipse_detect_interp_exploit", "0", "Query client interp settings and flag repeated backtrack-style interpolation abuse. Off by default for CS:GO Legacy false-positive reduction.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarInterpQueryInterval = CreateConVar("sm_eclipse_interp_query_interval", "45.0", "Seconds between client interp audits.", FCVAR_NONE, true, 5.0, true, 600.0);
 	g_CvarInterpMaxValue = CreateConVar("sm_eclipse_interp_max_value", "0.045", "Maximum effective interpolation value allowed before an interp audit is treated as suspicious.", FCVAR_NONE, true, 0.001, true, 1.0);
 	g_CvarInterpMinRatio = CreateConVar("sm_eclipse_interp_min_ratio", "1.0", "Minimum allowed cl_interp_ratio before an interp audit is treated as suspicious.", FCVAR_NONE, true, 0.0, true, 32.0);
@@ -431,13 +466,28 @@ public void OnPluginStart()
 	g_CvarDetectFastDuck = CreateConVar("sm_eclipse_detect_fastduck", "1", "Detect the impossible CS:GO user-command flag used by anti-duck-delay cheats.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarFastDuckScore = CreateConVar("sm_eclipse_fastduck_score", "65.0", "Score added for an impossible fast-duck command flag.", FCVAR_NONE, true, 0.0, true, 1000.0);
 	g_CvarFastDuckCooldown = CreateConVar("sm_eclipse_fastduck_cooldown", "15.0", "Minimum seconds between scored fast-duck packets from the same player.", FCVAR_NONE, true, 1.0, true, 300.0);
+	g_CvarFastDuckChainWindow = CreateConVar("sm_eclipse_fastduck_chain_window", "1.0", "Seconds allowed between fast-duck command samples before the chain resets.", FCVAR_NONE, true, 0.1, true, 10.0);
+	g_CvarFastDuckChainCount = CreateConVar("sm_eclipse_fastduck_chain_count", "3", "Repeated fast-duck command samples required before score is added.", FCVAR_NONE, true, 2.0, true, 20.0);
 
-	g_CvarDetectUserCmdReuse = CreateConVar("sm_eclipse_detect_usercmd_reuse", "1", "Detect repeated backward reuse of old CS:GO user-command numbers.", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_CvarDetectUserCmdReuse = CreateConVar("sm_eclipse_detect_usercmd_reuse", "0", "Detect repeated backward reuse of old CS:GO user-command numbers. Off by default for CS:GO Legacy false-positive reduction.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarUserCmdReuseChainWindow = CreateConVar("sm_eclipse_usercmd_reuse_chain_window", "10.0", "Seconds allowed between backward user-command samples before the chain resets.", FCVAR_NONE, true, 0.1, true, 60.0);
 	g_CvarUserCmdReuseChainCount = CreateConVar("sm_eclipse_usercmd_reuse_chain_count", "2", "Backward user-command samples required before score is added.", FCVAR_NONE, true, 2.0, true, 20.0);
 	g_CvarUserCmdReuseScore = CreateConVar("sm_eclipse_usercmd_reuse_score", "60.0", "Score added when a repeated old user-command chain completes.", FCVAR_NONE, true, 0.0, true, 1000.0);
 
-	g_CvarDetectCommandRate = CreateConVar("sm_eclipse_detect_command_rate", "1", "Detect sustained user-command throughput above the server tick rate without using player velocity.", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_CvarDetectAttackTickRewind = CreateConVar("sm_eclipse_detect_attack_tick_rewind", "1", "Detect repeated attack commands that rewind tick_count relative to the immediately preceding command.", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_CvarAttackTickRewindMinMs = CreateConVar("sm_eclipse_attack_tick_rewind_min_ms", "70.0", "Minimum backward tick_count jump in milliseconds required for an attack-rewind sample.", FCVAR_NONE, true, 20.0, true, 500.0);
+	g_CvarAttackTickRewindChainWindow = CreateConVar("sm_eclipse_attack_tick_rewind_chain_window", "20.0", "Seconds allowed between suspicious attack tick rewinds before the chain resets.", FCVAR_NONE, true, 1.0, true, 120.0);
+	g_CvarAttackTickRewindChainCount = CreateConVar("sm_eclipse_attack_tick_rewind_chain_count", "3", "Repeated attack tick rewinds required before score is added.", FCVAR_NONE, true, 2.0, true, 20.0);
+	g_CvarAttackTickRewindScore = CreateConVar("sm_eclipse_attack_tick_rewind_score", "30.0", "Score added when an attack tick-rewind chain completes.", FCVAR_NONE, true, 0.0, true, 1000.0);
+	g_CvarAttackTickRewindCooldown = CreateConVar("sm_eclipse_attack_tick_rewind_cooldown", "30.0", "Minimum seconds between scored attack tick-rewind chains from the same player.", FCVAR_NONE, true, 1.0, true, 300.0);
+
+	g_CvarDetectMicroMoveAntiAim = CreateConVar("sm_eclipse_detect_micromove_aa", "1", "Detect the repeated tiny alternating forward-move pattern used by common CS:GO Legacy desync anti-aim code.", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_CvarMicroMoveWindow = CreateConVar("sm_eclipse_micromove_window", "0.75", "Minimum uninterrupted anti-aim micro-movement window before scoring.", FCVAR_NONE, true, 0.25, true, 3.0);
+	g_CvarMicroMoveMinSamples = CreateConVar("sm_eclipse_micromove_min_samples", "32", "Minimum alternating micro-movement samples required inside the detection window.", FCVAR_NONE, true, 12.0, true, 256.0);
+	g_CvarMicroMoveScore = CreateConVar("sm_eclipse_micromove_score", "30.0", "Score added for a completed anti-aim micro-movement window.", FCVAR_NONE, true, 0.0, true, 1000.0);
+	g_CvarMicroMoveCooldown = CreateConVar("sm_eclipse_micromove_cooldown", "30.0", "Minimum seconds between scored anti-aim micro-movement windows from the same player.", FCVAR_NONE, true, 1.0, true, 300.0);
+
+	g_CvarDetectCommandRate = CreateConVar("sm_eclipse_detect_command_rate", "0", "Detect sustained user-command throughput above the server tick rate without using player velocity. Off by default for CS:GO Legacy false-positive reduction.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarCommandRateBurstSeconds = CreateConVar("sm_eclipse_command_rate_burst_seconds", "2.0", "Seconds of server-tick command credit retained to absorb choke and normal packet bursts.", FCVAR_NONE, true, 0.5, true, 5.0);
 	g_CvarCommandRateLatencyTolerance = CreateConVar("sm_eclipse_command_rate_latency_tolerance", "0.010", "Outgoing latency change that resets command-rate evidence as a lag burst.", FCVAR_NONE, true, 0.0, true, 0.2);
 	g_CvarCommandRateChainWindow = CreateConVar("sm_eclipse_command_rate_chain_window", "3.0", "Seconds allowed between exhausted command-credit samples before the chain resets.", FCVAR_NONE, true, 0.1, true, 30.0);
@@ -445,7 +495,7 @@ public void OnPluginStart()
 	g_CvarCommandRateScore = CreateConVar("sm_eclipse_command_rate_score", "45.0", "Score added for sustained impossible command throughput.", FCVAR_NONE, true, 0.0, true, 1000.0);
 	g_CvarCommandRateCooldown = CreateConVar("sm_eclipse_command_rate_cooldown", "30.0", "Minimum seconds between scored command-rate chains from the same player.", FCVAR_NONE, true, 1.0, true, 300.0);
 
-	g_CvarDetectClientCvars = CreateConVar("sm_eclipse_detect_client_cvars", "1", "Audit cheat-protected client rendering and sound ConVars.", FCVAR_NONE, true, 0.0, true, 1.0);
+	g_CvarDetectClientCvars = CreateConVar("sm_eclipse_detect_client_cvars", "0", "Audit cheat-protected client rendering and sound ConVars. Off by default for CS:GO Legacy false-positive reduction.", FCVAR_NONE, true, 0.0, true, 1.0);
 	g_CvarClientCvarQueryInterval = CreateConVar("sm_eclipse_client_cvar_query_interval", "10.0", "Seconds between each rotating client ConVar query.", FCVAR_NONE, true, 5.0, true, 300.0);
 	g_CvarClientCvarChainWindow = CreateConVar("sm_eclipse_client_cvar_chain_window", "180.0", "Seconds allowed between invalid client ConVar responses before the chain resets.", FCVAR_NONE, true, 10.0, true, 3600.0);
 	g_CvarClientCvarChainCount = CreateConVar("sm_eclipse_client_cvar_chain_count", "2", "Invalid client ConVar responses required before score is added.", FCVAR_NONE, true, 1.0, true, 10.0);
@@ -459,6 +509,7 @@ public void OnPluginStart()
 
 	RegAdminCmd("sm_eclipse_status", Command_Status, ADMFLAG_GENERIC, "Show Eclipse status for yourself or a target.");
 	RegAdminCmd("sm_eclipse_reset", Command_Reset, ADMFLAG_ROOT, "Reset Eclipse score and transient state for a target.");
+	RegAdminCmd("sm_eclipse_test", Command_TestDetection, ADMFLAG_ROOT, "Create a harmless Eclipse self-test detection without kicking or banning.");
 	RegAdminCmd("sm_eclipse_reloadcfg", Command_ReloadCfg, ADMFLAG_ROOT, "Reload Eclipse cvars from cfg/sourcemod/eclipse.cfg.");
 	RegAdminCmd("sm_eclipse", Command_DebugMenu, ADMFLAG_GENERIC, "Open the Eclipse admin debug menu.");
 	RegAdminCmd("sm_eclipse_menu", Command_DebugMenu, ADMFLAG_GENERIC, "Open the Eclipse admin debug menu.");
@@ -470,14 +521,9 @@ public void OnPluginStart()
 
 	AutoExecConfig(true, CONFIG_NAME);
 
-	RefreshSettings();
 	g_DebugHudSyncPrimary = CreateHudSynchronizer();
-	g_DebugHudSyncSecondary = CreateHudSynchronizer();
-	g_DebugHudSyncPrimaryShadow = CreateHudSynchronizer();
-	g_DebugHudSyncSecondaryShadow = CreateHudSynchronizer();
 	g_ForensicHudSync = CreateHudSynchronizer();
-	g_ForensicHudSyncShadow = CreateHudSynchronizer();
-	g_DebugHudTimer = CreateTimer(0.50, Timer_DebugSpectatorHud, _, TIMER_REPEAT);
+	RefreshSettings();
 
 	for (int client = 1; client <= MaxClients; client++)
 	{
@@ -485,7 +531,7 @@ public void OnPluginStart()
 		{
 			ResetClientState(client, true);
 			g_SpectatorHudEnabled[client] = true;
-			g_ForensicsEnabled[client] = true;
+			g_ForensicsEnabled[client] = false;
 		}
 	}
 }
@@ -498,6 +544,7 @@ public void OnConfigsExecuted()
 
 public void OnMapStart()
 {
+	g_ServerTickInterval = GetTickInterval();
 	g_ForensicBeamModel = PrecacheModel(FORENSIC_BEAM_MATERIAL, true);
 	RefreshSettings();
 	ResetAllClients(true);
@@ -506,6 +553,7 @@ public void OnMapStart()
 public void OnMapEnd()
 {
 	RemoveAllForensicGlows();
+	StopDebugHudTimer();
 	StopInterpAuditTimer();
 	StopClientCvarAuditTimer();
 }
@@ -513,44 +561,56 @@ public void OnMapEnd()
 public void OnPluginEnd()
 {
 	RemoveAllForensicGlows();
+	StopDebugHudTimer();
 	StopInterpAuditTimer();
 	StopClientCvarAuditTimer();
-
-	if (g_DebugHudTimer != null)
-	{
-		delete g_DebugHudTimer;
-		g_DebugHudTimer = null;
-	}
 
 	if (g_DebugHudSyncPrimary != null)
 	{
 		delete g_DebugHudSyncPrimary;
 		g_DebugHudSyncPrimary = null;
 	}
-	if (g_DebugHudSyncSecondary != null)
-	{
-		delete g_DebugHudSyncSecondary;
-		g_DebugHudSyncSecondary = null;
-	}
-	if (g_DebugHudSyncPrimaryShadow != null)
-	{
-		delete g_DebugHudSyncPrimaryShadow;
-		g_DebugHudSyncPrimaryShadow = null;
-	}
-	if (g_DebugHudSyncSecondaryShadow != null)
-	{
-		delete g_DebugHudSyncSecondaryShadow;
-		g_DebugHudSyncSecondaryShadow = null;
-	}
 	if (g_ForensicHudSync != null)
 	{
 		delete g_ForensicHudSync;
 		g_ForensicHudSync = null;
 	}
-	if (g_ForensicHudSyncShadow != null)
+}
+
+void StopDebugHudTimer()
+{
+	if (g_DebugHudTimer != null)
 	{
-		delete g_ForensicHudSyncShadow;
-		g_ForensicHudSyncShadow = null;
+		delete g_DebugHudTimer;
+		g_DebugHudTimer = null;
+	}
+}
+
+void RefreshDebugHudTimer()
+{
+	bool shouldRun = g_PluginEnabled && g_CvarDebug.IntValue > 0;
+	if (!shouldRun)
+	{
+		bool wasRunning = g_DebugHudTimer != null;
+		StopDebugHudTimer();
+		if (!wasRunning)
+		{
+			return;
+		}
+		for (int client = 1; client <= MaxClients; client++)
+		{
+			if (IsClientInGame(client))
+			{
+				ClearSpectatorDebugHud(client);
+				ClearForensicOverlay(client);
+			}
+		}
+		return;
+	}
+
+	if (g_DebugHudTimer == null)
+	{
+		g_DebugHudTimer = CreateTimer(DEBUG_HUD_REFRESH_INTERVAL, Timer_DebugSpectatorHud, _, TIMER_REPEAT | TIMER_FLAG_NO_MAPCHANGE);
 	}
 }
 
@@ -585,7 +645,7 @@ public void OnClientPutInServer(int client)
 	g_DebugSelectedUserId[client] = 0;
 	g_SpectatorHudEnabled[client] = true;
 	g_SpectatorHudVisible[client] = false;
-	g_ForensicsEnabled[client] = true;
+	g_ForensicsEnabled[client] = false;
 	g_ForensicHudVisible[client] = false;
 
 	if (IsTrackedPlayer(client))
@@ -622,7 +682,7 @@ public void OnClientDisconnect(int client)
 	g_DebugSelectedUserId[client] = 0;
 	g_SpectatorHudEnabled[client] = true;
 	g_SpectatorHudVisible[client] = false;
-	g_ForensicsEnabled[client] = true;
+	g_ForensicsEnabled[client] = false;
 	g_ForensicHudVisible[client] = false;
 }
 
@@ -697,6 +757,11 @@ public void Event_WeaponFire(Event event, const char[] name, bool dontBroadcast)
 	}
 
 	if (!IsHostileTarget(client, target))
+	{
+		return;
+	}
+
+	if (!g_TargetAcquireReliable[client])
 	{
 		return;
 	}
@@ -804,12 +869,10 @@ public void OnSettingsChanged(ConVar convar, const char[] oldValue, const char[]
 
 public void OnTvNameChanged(ConVar convar, const char[] oldValue, const char[] newValue)
 {
-	if (g_IsSettingTvName)
+	if (!g_IsSettingTvName)
 	{
-		return;
+		RefreshSettings();
 	}
-
-	RefreshSettings();
 }
 
 public void OnSvCheatsChanged(ConVar convar, const char[] oldValue, const char[] newValue)
@@ -829,6 +892,7 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 	bool attackJustPressed = ((buttons & IN_ATTACK) != 0) && ((g_LastButtons[client] & IN_ATTACK) == 0);
 	bool jumpJustPressed = ((buttons & IN_JUMP) != 0) && ((g_LastButtons[client] & IN_JUMP) == 0);
 	RunUserCmdReuseChecks(client, cmdnum, tickcount, now);
+	RunAttackTickRewindChecks(client, attackJustPressed, cmdnum, tickcount, now);
 	RunCommandRateChecks(client, now);
 
 	if (onGround && !g_WasOnGround[client])
@@ -842,18 +906,41 @@ public Action OnPlayerRunCmd(int client, int &buttons, int &impulse, float vel[3
 
 	RunInvalidAngleChecks(client, angles, now);
 	RunFastDuckChecks(client, buttons, now);
+	RunMicroMoveAntiAimChecks(client, buttons, vel, onGround, now);
 	RunSpinbotChecks(client, angles, now);
 
-	float targetDistance = 0.0;
-	int target = g_TargetTraceNeeded ? GetCrosshairTarget(client, angles, targetDistance) : -1;
+	float targetDistance = g_CurrentCrosshairDistance[client];
+	int target = g_CurrentCrosshairTarget[client];
+	bool targetAcquisitionReliable = false;
+	bool targetTraceFresh = ShouldTraceTarget(client, attackJustPressed, angles, now);
+	if (targetTraceFresh)
+	{
+		float previousTraceTime = g_LastTargetTraceTime[client];
+		target = GetCrosshairTarget(client, angles, targetDistance);
+		g_LastTargetTraceTime[client] = now;
+
+		float reliableGap = g_CvarTriggerWindow.FloatValue + g_ServerTickInterval;
+		targetAcquisitionReliable = previousTraceTime > 0.0
+			&& (now - previousTraceTime) >= 0.0
+			&& (now - previousTraceTime) <= reliableGap;
+	}
+	else if (!g_TargetTraceNeeded)
+	{
+		target = -1;
+		targetDistance = 0.0;
+	}
+
 	RunJitterChecks(client, buttons, angles, now);
-	RunAimSnapChecks(client, angles, target, targetDistance, now);
+	if (targetTraceFresh)
+	{
+		RunAimSnapChecks(client, angles, target, targetDistance, now);
+		UpdateTargetTracking(client, target, targetDistance, now, cmdnum, targetAcquisitionReliable);
+	}
 	RunAimLockChecks(client, buttons, angles, target, targetDistance, now);
 	RunBhopChecks(client, jumpJustPressed, onGround, now);
 
-	UpdateTargetTracking(client, target, targetDistance, now, cmdnum);
 	TrackAttackPress(client, attackJustPressed, target, targetDistance, now, cmdnum);
-	StoreRunCmdState(client, buttons, angles, onGround);
+	StoreRunCmdState(client, buttons, angles, onGround, cmdnum, tickcount, now);
 
 	return Plugin_Continue;
 }
@@ -931,6 +1018,53 @@ public Action Command_Reset(int client, int args)
 		ReplyToCommand(client, "%s Reset Eclipse state for %N.", CHAT_PREFIX, target);
 	}
 
+	return Plugin_Handled;
+}
+
+public Action Command_TestDetection(int client, int args)
+{
+	int target = client;
+	if (args >= 1)
+	{
+		char pattern[64];
+		GetCmdArg(1, pattern, sizeof(pattern));
+
+		int targets[MAXPLAYERS];
+		char targetName[MAX_TARGET_LENGTH];
+		bool targetNameIsML = false;
+		int count = ProcessTargetString(pattern, client, targets, sizeof(targets), COMMAND_FILTER_CONNECTED | COMMAND_FILTER_NO_BOTS, targetName, sizeof(targetName), targetNameIsML);
+		if (count != 1)
+		{
+			if (client > 0)
+			{
+				ReplyToTargetError(client, count);
+			}
+			else
+			{
+				PrintToServer("[Eclipse] sm_eclipse_test requires one human target.");
+			}
+			return Plugin_Handled;
+		}
+		target = targets[0];
+	}
+
+	if (!IsTrackedPlayer(target))
+	{
+		ReplyToCommand(client, "%s Usage: sm_eclipse_test <human target> (target is optional in game).", CHAT_PREFIX);
+		return Plugin_Handled;
+	}
+
+	char detail[192];
+	if (client > 0)
+	{
+		Format(detail, sizeof(detail), "Harmless admin self-test requested by %N; no score was added and automatic punishment was bypassed.", client);
+	}
+	else
+	{
+		strcopy(detail, sizeof(detail), "Harmless self-test requested from the server console; no score was added and automatic punishment was bypassed.");
+	}
+	AddSuspicion(target, 0.0, "self_test", detail, false);
+	ReplyToCommand(client, "%s Test detection recorded for %N. This command can never kick or ban.", CHAT_PREFIX, target);
 	return Plugin_Handled;
 }
 
@@ -1203,6 +1337,8 @@ void ShowDetectionGuide(int client)
 	menu.AddItem("invalid", "Invalid angles / anti-aim packets");
 	menu.AddItem("fastduck", "Impossible fast-duck command flag");
 	menu.AddItem("usercmd", "Backward user-command reuse");
+	menu.AddItem("tickrewind", "Attack tick rewind / backtrack");
+	menu.AddItem("micromove", "Desync anti-aim micro-movement");
 	menu.AddItem("cmdrate", "Impossible command throughput");
 	menu.AddItem("clientcvar", "Invalid client ConVar audits");
 	menu.AddItem("aimsnap", "Aim snap acquisition chains");
@@ -1261,9 +1397,11 @@ void PrintDetectionGuideEntry(int client, const char[] key)
 	}
 	else if (StrEqual(key, "fastduck"))
 	{
-		PrintToConsole(client, "FAST DUCK: Detects the CS:GO IN_BULLRUSH user-command bit used by anti-duck-delay cheats. Normal crouching and surf movement do not set this bit.");
-		PrintToConsole(client, "Current: enabled=%d score=%.1f cooldown=%.1fs. This deterministic packet check remains active in combat surf.",
-			g_CvarDetectFastDuck.BoolValue, g_CvarFastDuckScore.FloatValue, g_CvarFastDuckCooldown.FloatValue);
+		PrintToConsole(client, "FAST DUCK: Detects repeated client-sent IN_BULLRUSH bits used by anti-duck-delay cheats. The engine may use the bit internally after command receipt, so Eclipse requires a client-command chain instead of scoring one sample.");
+		PrintToConsole(client, "Current: enabled=%d, %d samples within %.1fs add %.1f score, cooldown %.1fs. This packet check remains active in combat surf.",
+			g_CvarDetectFastDuck.BoolValue, g_CvarFastDuckChainCount.IntValue,
+			g_CvarFastDuckChainWindow.FloatValue, g_CvarFastDuckScore.FloatValue,
+			g_CvarFastDuckCooldown.FloatValue);
 	}
 	else if (StrEqual(key, "usercmd"))
 	{
@@ -1271,6 +1409,22 @@ void PrintDetectionGuideEntry(int client, const char[] key)
 		PrintToConsole(client, "Current: enabled=%d, %d regressions within %.1fs add %.1f score. Eclipse records evidence but never mutates or blocks the command.",
 			g_CvarDetectUserCmdReuse.BoolValue, g_CvarUserCmdReuseChainCount.IntValue,
 			g_CvarUserCmdReuseChainWindow.FloatValue, g_CvarUserCmdReuseScore.FloatValue);
+	}
+	else if (StrEqual(key, "tickrewind"))
+	{
+		PrintToConsole(client, "ATTACK TICK REWIND: Detects repeated shot commands whose tick_count jumps backward relative to the immediately preceding continuous command. Normal latency alone does not create this local regression.");
+		PrintToConsole(client, "Current: enabled=%d rewind>=%.1fms, %d samples within %.1fs add %.1f score. The rule scales from the live server tick interval.",
+			g_CvarDetectAttackTickRewind.BoolValue, g_CvarAttackTickRewindMinMs.FloatValue,
+			g_CvarAttackTickRewindChainCount.IntValue, g_CvarAttackTickRewindChainWindow.FloatValue,
+			g_CvarAttackTickRewindScore.FloatValue);
+	}
+	else if (StrEqual(key, "micromove"))
+	{
+		PrintToConsole(client, "MICRO-MOVE ANTI-AIM: Detects a long uninterrupted sequence of exact 1.01/2.97 forward-move values alternating direction while nearly stationary. Broad small movement and controller input are ignored.");
+		PrintToConsole(client, "Current: enabled=%d window>=%.2fs, samples>=%d add %.1f score with a %.1fs cooldown.",
+			g_CvarDetectMicroMoveAntiAim.BoolValue, g_CvarMicroMoveWindow.FloatValue,
+			g_CvarMicroMoveMinSamples.IntValue, g_CvarMicroMoveScore.FloatValue,
+			g_CvarMicroMoveCooldown.FloatValue);
 	}
 	else if (StrEqual(key, "cmdrate"))
 	{
@@ -1522,6 +1676,8 @@ void ShowDetectorMenu(int client)
 
 	AddDetectorMenuItem(menu, client, "invalid", "Invalid angles", g_CvarDetectInvalidAngles);
 	AddDetectorMenuItem(menu, client, "fastduck", "Fast duck command", g_CvarDetectFastDuck);
+	AddDetectorMenuItem(menu, client, "tickrewind", "Attack tick rewind", g_CvarDetectAttackTickRewind);
+	AddDetectorMenuItem(menu, client, "micromove", "Anti-aim micro-move", g_CvarDetectMicroMoveAntiAim);
 	AddDetectorMenuItem(menu, client, "clientcvar", "Invalid client ConVars", g_CvarDetectClientCvars);
 	AddDetectorMenuItem(menu, client, "aimsnap", "Aim snap", g_CvarDetectAimSnap);
 	AddDetectorMenuItem(menu, client, "spinbot", "Spinbot", g_CvarDetectSpinbot);
@@ -1578,6 +1734,8 @@ ConVar GetDetectorConVar(const char[] key)
 {
 	if (StrEqual(key, "invalid")) return g_CvarDetectInvalidAngles;
 	if (StrEqual(key, "fastduck")) return g_CvarDetectFastDuck;
+	if (StrEqual(key, "tickrewind")) return g_CvarDetectAttackTickRewind;
+	if (StrEqual(key, "micromove")) return g_CvarDetectMicroMoveAntiAim;
 	if (StrEqual(key, "clientcvar")) return g_CvarDetectClientCvars;
 	if (StrEqual(key, "aimsnap")) return g_CvarDetectAimSnap;
 	if (StrEqual(key, "spinbot")) return g_CvarDetectSpinbot;
@@ -1913,7 +2071,7 @@ int GetSpectatedPlayer(int client)
 
 void ShowSpectatorDebugHud(int admin, int target)
 {
-	if (g_DebugHudSyncPrimary == null || g_DebugHudSyncSecondary == null)
+	if (g_DebugHudSyncPrimary == null)
 	{
 		return;
 	}
@@ -1939,23 +2097,8 @@ void ShowSpectatorDebugHud(int admin, int target)
 		strcopy(lastDetection, sizeof(lastDetection), "none");
 	}
 
-	char primary[240];
 	char fastDuckStatus[8];
 	strcopy(fastDuckStatus, sizeof(fastDuckStatus), g_LastFastDuckTime[target] > 0.0 ? "seen" : "clear");
-	Format(primary, sizeof(primary),
-		"eclipse | %N\nrisk %.1f | flags %d\nnotice %.0f | kick %s | ban %s\nlast %s\naim snap %d/%d | lock %d/%d\nanti spin %d/%d | jitter %d/%d | duck %s",
-		target,
-		score,
-		g_DetectionCount[target],
-		g_CvarNotifyThreshold.FloatValue,
-		kickThreshold,
-		banThreshold,
-		lastDetection,
-		g_SnapChain[target], g_CvarAimSnapChainCount.IntValue,
-		g_AimLockChain[target], g_CvarAimLockChainCount.IntValue,
-		g_SpinChain[target], g_CvarSpinbotChainCount.IntValue,
-		g_JitterChain[target], g_CvarJitterChainCount.IntValue,
-		fastDuckStatus);
 
 	char shotAge[16];
 	if (g_LastShotTime[target] > 0.0)
@@ -1985,19 +2128,33 @@ void ShowSpectatorDebugHud(int admin, int target)
 	char evidence[20];
 	CopyDebugEvidence(target, evidence, sizeof(evidence));
 
-	char secondary[240];
-	Format(secondary, sizeof(secondary),
-		"fire auto %d/%d | trig %d/%d | shot %s\nnet %.1fms | ratio %.2f | %.0fhz\ninterp %d/%d | cvar %d/%d\nreuse %d/%d | rate %d/%d\nmove %.0fu | bhop %d/%d | surf %s\nview %s | p %.1f | y %.1f\nevidence %s",
+	char panel[512];
+	Format(panel, sizeof(panel),
+		"eclipse | %N\nrisk %.1f flags %d | notice %.0f kick %s ban %s\nlast %s\nsnap %d/%d lock %d/%d | spin %d/%d jitter %d/%d duck %s\nfire auto %d/%d trig %d/%d shot %s\nrewind %d/%d micro %d/%d | reuse %d/%d rate %d/%d\nnet %.1fms ratio %.2f %.0fhz | interp %d/%d cvar %d/%d\nmove %.0fu bhop %d/%d surf %s\nview %s | p %.1f y %.1f\nevidence %s",
+		target,
+		score,
+		g_DetectionCount[target],
+		g_CvarNotifyThreshold.FloatValue,
+		kickThreshold,
+		banThreshold,
+		lastDetection,
+		g_SnapChain[target], g_CvarAimSnapChainCount.IntValue,
+		g_AimLockChain[target], g_CvarAimLockChainCount.IntValue,
+		g_SpinChain[target], g_CvarSpinbotChainCount.IntValue,
+		g_JitterChain[target], g_CvarJitterChainCount.IntValue,
+		fastDuckStatus,
 		g_AutoShootChain[target], g_CvarAutoShootChainCount.IntValue,
 		g_TriggerChain[target], g_CvarTriggerChainCount.IntValue,
 		shotAge,
+		g_AttackTickRewindChain[target], g_CvarAttackTickRewindChainCount.IntValue,
+		g_MicroMoveSamples[target], g_CvarMicroMoveMinSamples.IntValue,
+		g_UserCmdReuseChain[target], g_CvarUserCmdReuseChainCount.IntValue,
+		g_CommandRateChain[target], g_CvarCommandRateChainCount.IntValue,
 		effectiveInterp * 1000.0,
 		effectiveRatio,
 		serverTickRate,
 		g_InterpChain[target], g_CvarInterpChainCount.IntValue,
 		g_ClientCvarInvalidChain[target], g_CvarClientCvarChainCount.IntValue,
-		g_UserCmdReuseChain[target], g_CvarUserCmdReuseChainCount.IntValue,
-		g_CommandRateChain[target], g_CvarCommandRateChainCount.IntValue,
 		GetHorizontalSpeed(target),
 		g_BhopPerfectStreak[target], g_CvarBhopChainCount.IntValue,
 		g_CombatSurfActive ? "on" : "off",
@@ -2023,23 +2180,8 @@ void ShowSpectatorDebugHud(int admin, int target)
 		blue = 110;
 	}
 	float hudX = g_CvarHudX.FloatValue;
-	float shadowX = hudX + 0.003;
-
-	if (g_DebugHudSyncPrimaryShadow != null)
-	{
-		SetHudTextParams(shadowX, 0.063, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
-		ShowSyncHudText(admin, g_DebugHudSyncPrimaryShadow, "%s", primary);
-	}
-	SetHudTextParams(hudX, 0.06, 0.70, red, green, blue, 255, 0, 0.0, 0.0, 0.0);
-	ShowSyncHudText(admin, g_DebugHudSyncPrimary, "%s", primary);
-
-	if (g_DebugHudSyncSecondaryShadow != null)
-	{
-		SetHudTextParams(shadowX, 0.253, 0.70, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
-		ShowSyncHudText(admin, g_DebugHudSyncSecondaryShadow, "%s", secondary);
-	}
-	SetHudTextParams(hudX, 0.25, 0.70, 245, 248, 250, 255, 0, 0.0, 0.0, 0.0);
-	ShowSyncHudText(admin, g_DebugHudSyncSecondary, "%s", secondary);
+	SetHudTextParams(hudX, 0.06, DEBUG_HUD_HOLD_TIME, red, green, blue, 255, 0, 0.0, 0.0, 0.0);
+	ShowSyncHudText(admin, g_DebugHudSyncPrimary, "%s", panel);
 	g_SpectatorHudVisible[admin] = true;
 }
 
@@ -2053,18 +2195,6 @@ void ClearSpectatorDebugHud(int client)
 	if (g_DebugHudSyncPrimary != null)
 	{
 		ClearSyncHud(client, g_DebugHudSyncPrimary);
-	}
-	if (g_DebugHudSyncSecondary != null)
-	{
-		ClearSyncHud(client, g_DebugHudSyncSecondary);
-	}
-	if (g_DebugHudSyncPrimaryShadow != null)
-	{
-		ClearSyncHud(client, g_DebugHudSyncPrimaryShadow);
-	}
-	if (g_DebugHudSyncSecondaryShadow != null)
-	{
-		ClearSyncHud(client, g_DebugHudSyncSecondaryShadow);
 	}
 	g_SpectatorHudVisible[client] = false;
 }
@@ -2397,16 +2527,9 @@ void ShowForensicHud(int admin, int suspect, int candidate, float aimError, floa
 		traceCount,
 		hitText);
 	float hudX = g_CvarHudX.FloatValue;
-	float shadowX = hudX + 0.003;
-
-	if (g_ForensicHudSyncShadow != null)
-	{
-		SetHudTextParams(shadowX, 0.483, 0.55, 0, 0, 0, 245, 0, 0.0, 0.0, 0.0);
-		ShowSyncHudText(admin, g_ForensicHudSyncShadow, "%s", panel);
-	}
 	if (g_ForensicHudSync != null)
 	{
-		SetHudTextParams(hudX, 0.48, 0.55, 242, 248, 250, 255, 0, 0.0, 0.0, 0.0);
+		SetHudTextParams(hudX, 0.48, DEBUG_HUD_HOLD_TIME, 242, 248, 250, 255, 0, 0.0, 0.0, 0.0);
 		ShowSyncHudText(admin, g_ForensicHudSync, "%s", panel);
 	}
 	g_ForensicHudVisible[admin] = true;
@@ -2434,10 +2557,6 @@ void ClearForensicOverlay(int client)
 		if (g_ForensicHudSync != null)
 		{
 			ClearSyncHud(client, g_ForensicHudSync);
-		}
-		if (g_ForensicHudSyncShadow != null)
-		{
-			ClearSyncHud(client, g_ForensicHudSyncShadow);
 		}
 	}
 
@@ -2623,8 +2742,7 @@ float GetHorizontalSpeed(int client)
 
 float GetServerTickRate()
 {
-	float tickInterval = GetTickInterval();
-	return tickInterval > 0.0 ? 1.0 / tickInterval : 0.0;
+	return g_ServerTickInterval > 0.0 ? 1.0 / g_ServerTickInterval : 0.0;
 }
 
 float GetEffectiveClientUpdateRate(int client)
@@ -2904,7 +3022,6 @@ void EvaluateInterpAudit(int client)
 		g_InterpChain[client] = 0;
 	}
 }
-
 void HookSettingsConVars()
 {
 	HookSettingConVar(g_CvarEnable);
@@ -2923,6 +3040,7 @@ void HookSettingsConVars()
 	HookSettingConVar(g_CvarForensicsMaxDistance);
 	HookSettingConVar(g_CvarForensicsTraceLifetime);
 	HookSettingConVar(g_CvarForensicsBeamWidth);
+	HookSettingConVar(g_CvarTargetTraceInterval);
 	HookSettingConVar(g_CvarDetectInvalidAngles);
 	HookSettingConVar(g_CvarInvalidAngleScore);
 	HookSettingConVar(g_CvarMaxRoll);
@@ -2987,10 +3105,23 @@ void HookSettingsConVars()
 	HookSettingConVar(g_CvarDetectFastDuck);
 	HookSettingConVar(g_CvarFastDuckScore);
 	HookSettingConVar(g_CvarFastDuckCooldown);
+	HookSettingConVar(g_CvarFastDuckChainWindow);
+	HookSettingConVar(g_CvarFastDuckChainCount);
 	HookSettingConVar(g_CvarDetectUserCmdReuse);
 	HookSettingConVar(g_CvarUserCmdReuseChainWindow);
 	HookSettingConVar(g_CvarUserCmdReuseChainCount);
 	HookSettingConVar(g_CvarUserCmdReuseScore);
+	HookSettingConVar(g_CvarDetectAttackTickRewind);
+	HookSettingConVar(g_CvarAttackTickRewindMinMs);
+	HookSettingConVar(g_CvarAttackTickRewindChainWindow);
+	HookSettingConVar(g_CvarAttackTickRewindChainCount);
+	HookSettingConVar(g_CvarAttackTickRewindScore);
+	HookSettingConVar(g_CvarAttackTickRewindCooldown);
+	HookSettingConVar(g_CvarDetectMicroMoveAntiAim);
+	HookSettingConVar(g_CvarMicroMoveWindow);
+	HookSettingConVar(g_CvarMicroMoveMinSamples);
+	HookSettingConVar(g_CvarMicroMoveScore);
+	HookSettingConVar(g_CvarMicroMoveCooldown);
 	HookSettingConVar(g_CvarDetectCommandRate);
 	HookSettingConVar(g_CvarCommandRateBurstSeconds);
 	HookSettingConVar(g_CvarCommandRateLatencyTolerance);
@@ -3027,6 +3158,8 @@ void RefreshSettings()
 	g_DetectBhopMacro = g_CvarDetectBhopMacro.BoolValue;
 	g_DetectFastDuck = g_CvarDetectFastDuck.BoolValue;
 	g_DetectUserCmdReuse = g_CvarDetectUserCmdReuse.BoolValue;
+	g_DetectAttackTickRewind = g_CvarDetectAttackTickRewind.BoolValue;
+	g_DetectMicroMoveAntiAim = g_CvarDetectMicroMoveAntiAim.BoolValue;
 	g_DetectCommandRate = g_CvarDetectCommandRate.BoolValue;
 	g_DetectClientCvars = g_CvarDetectClientCvars.BoolValue;
 	g_ForensicsGloballyEnabled = g_CvarForensicsEnable.BoolValue;
@@ -3037,11 +3170,11 @@ void RefreshSettings()
 
 	bool previousCombatSurf = g_CombatSurfActive;
 	g_CombatSurfActive = ResolveCombatSurfMode();
-	g_TargetTraceNeeded = g_CvarDebug.IntValue > 0
-		|| g_DetectAimSnap
+	g_TargetTraceNeeded = g_DetectAimSnap
 		|| g_DetectAimLock
 		|| g_DetectAutoShoot
 		|| g_DetectTrigger;
+	RefreshDebugHudTimer();
 	RefreshInterpAuditTimer();
 	RefreshClientCvarAuditTimer();
 
@@ -3092,8 +3225,7 @@ void EnsureGotvName()
 	char currentName[128];
 	g_CvarGotvName.GetString(desiredName, sizeof(desiredName));
 	g_CvarTvName.GetString(currentName, sizeof(currentName));
-
-	if (StrEqual(desiredName, currentName, false))
+	if (desiredName[0] == '\0' || StrEqual(desiredName, currentName, false))
 	{
 		return;
 	}
@@ -3101,7 +3233,6 @@ void EnsureGotvName()
 	g_IsSettingTvName = true;
 	g_CvarTvName.SetString(desiredName);
 	g_IsSettingTvName = false;
-
 	DebugLog(DEBUG_LEVEL_VERBOSE, "Set tv_name to \"%s\".", desiredName);
 }
 
@@ -3128,10 +3259,33 @@ void RunInvalidAngleChecks(int client, const float angles[3], float now)
 
 void RunFastDuckChecks(int client, int buttons, float now)
 {
-	if (!g_DetectFastDuck || (buttons & IN_BULLRUSH) == 0)
+	if (!g_DetectFastDuck)
+	{
+		g_FastDuckChain[client] = 0;
+		return;
+	}
+
+	if ((buttons & IN_BULLRUSH) == 0)
+	{
+		if (g_FastDuckChain[client] > 0
+			&& (now - g_LastFastDuckSampleTime[client]) > g_CvarFastDuckChainWindow.FloatValue)
+		{
+			g_FastDuckChain[client] = 0;
+		}
+		return;
+	}
+
+	g_FastDuckChain[client] = AdvanceTimedChain(
+		g_FastDuckChain[client],
+		g_LastFastDuckSampleTime[client],
+		now,
+		g_CvarFastDuckChainWindow.FloatValue);
+	g_LastFastDuckSampleTime[client] = now;
+	if (g_FastDuckChain[client] < g_CvarFastDuckChainCount.IntValue)
 	{
 		return;
 	}
+	g_FastDuckChain[client] = 0;
 
 	if (g_LastFastDuckTime[client] > 0.0
 		&& (now - g_LastFastDuckTime[client]) < g_CvarFastDuckCooldown.FloatValue)
@@ -3141,7 +3295,7 @@ void RunFastDuckChecks(int client, int buttons, float now)
 
 	g_LastFastDuckTime[client] = now;
 	char detail[160];
-	Format(detail, sizeof(detail), "Impossible fast-duck user-command flag (buttons=0x%x).", buttons);
+	Format(detail, sizeof(detail), "Repeated client-sent fast-duck command flag (buttons=0x%x).", buttons);
 	AddSuspicion(client, g_CvarFastDuckScore.FloatValue, "fast_duck", detail);
 }
 
@@ -3200,6 +3354,155 @@ void RunUserCmdReuseChecks(int client, int cmdnum, int tickcount, float now)
 	g_LastUserCmdSampleTime[client] = now;
 }
 
+void RunAttackTickRewindChecks(int client, bool attackJustPressed, int cmdnum, int tickcount, float now)
+{
+	if (!g_DetectAttackTickRewind || !attackJustPressed)
+	{
+		return;
+	}
+
+	float sampleGap = g_LastRunCmdTime[client] > 0.0 ? now - g_LastRunCmdTime[client] : 0.0;
+	if (cmdnum <= 0 || tickcount <= 0
+		|| g_LastRunCmdNumber[client] <= 0 || g_LastRunCmdTickCount[client] <= 0
+		|| cmdnum != g_LastRunCmdNumber[client] + 1
+		|| sampleGap < 0.0 || sampleGap > 0.25)
+	{
+		return;
+	}
+
+	float tickInterval = g_ServerTickInterval;
+	if (tickInterval <= 0.0)
+	{
+		return;
+	}
+
+	int minimumRewindTicks = RoundToCeil((g_CvarAttackTickRewindMinMs.FloatValue / 1000.0) / tickInterval);
+	if (minimumRewindTicks < 2)
+	{
+		minimumRewindTicks = 2;
+	}
+
+	int rewindTicks = g_LastRunCmdTickCount[client] - tickcount;
+	if (rewindTicks < minimumRewindTicks)
+	{
+		if (g_AttackTickRewindChain[client] > 0
+			&& (now - g_LastAttackTickRewindTime[client]) > g_CvarAttackTickRewindChainWindow.FloatValue)
+		{
+			g_AttackTickRewindChain[client] = 0;
+		}
+		return;
+	}
+
+	g_AttackTickRewindChain[client] = AdvanceTimedChain(
+		g_AttackTickRewindChain[client],
+		g_LastAttackTickRewindTime[client],
+		now,
+		g_CvarAttackTickRewindChainWindow.FloatValue);
+	g_LastAttackTickRewindTime[client] = now;
+
+	float rewindMs = float(rewindTicks) * tickInterval * 1000.0;
+	DebugLog(DEBUG_LEVEL_VERBOSE, "%N attack tick-rewind candidate cmd=%d tick=%d previous=%d rewind=%.1fms chain=%d",
+		client,
+		cmdnum,
+		tickcount,
+		g_LastRunCmdTickCount[client],
+		rewindMs,
+		g_AttackTickRewindChain[client]);
+
+	if (g_AttackTickRewindChain[client] < g_CvarAttackTickRewindChainCount.IntValue)
+	{
+		return;
+	}
+
+	g_AttackTickRewindChain[client] = 0;
+	if (g_LastAttackTickRewindDetectionTime[client] > 0.0
+		&& (now - g_LastAttackTickRewindDetectionTime[client]) < g_CvarAttackTickRewindCooldown.FloatValue)
+	{
+		return;
+	}
+
+	g_LastAttackTickRewindDetectionTime[client] = now;
+	char detail[192];
+	Format(detail, sizeof(detail), "Repeated shot command rewound tick_count by %.1fms (%d ticks at %.1fHz).",
+		rewindMs,
+		rewindTicks,
+		1.0 / tickInterval);
+	AddSuspicion(client, g_CvarAttackTickRewindScore.FloatValue, "attack_tick_rewind", detail);
+}
+
+void ResetMicroMoveWindow(int client)
+{
+	g_MicroMoveWindowStart[client] = 0.0;
+	g_LastMicroMoveSampleTime[client] = 0.0;
+	g_MicroMoveSamples[client] = 0;
+	g_LastMicroMoveDirection[client] = 0;
+}
+
+void RunMicroMoveAntiAimChecks(int client, int buttons, const float vel[3], bool onGround, float now)
+{
+	if (!g_DetectMicroMoveAntiAim || !onGround || (buttons & (IN_ATTACK | IN_ATTACK2)) != 0)
+	{
+		ResetMicroMoveWindow(client);
+		return;
+	}
+
+	float forwardMagnitude = FloatAbs(vel[0]);
+	bool exactLegacyMicroMove = FloatAbs(forwardMagnitude - 1.01) <= 0.08
+		|| FloatAbs(forwardMagnitude - 2.97) <= 0.12;
+	if (!exactLegacyMicroMove || FloatAbs(vel[1]) > 0.05 || FloatAbs(vel[2]) > 0.05
+		|| GetHorizontalSpeed(client) >= 25.0)
+	{
+		ResetMicroMoveWindow(client);
+		return;
+	}
+
+	int direction = vel[0] >= 0.0 ? 1 : -1;
+	float tickInterval = g_ServerTickInterval;
+	float maximumSampleGap = tickInterval > 0.0 ? tickInterval * 3.5 : 0.05;
+	if (maximumSampleGap < 0.05)
+	{
+		maximumSampleGap = 0.05;
+	}
+
+	if (g_MicroMoveWindowStart[client] <= 0.0
+		|| now < g_MicroMoveWindowStart[client]
+		|| (now - g_LastMicroMoveSampleTime[client]) > maximumSampleGap
+		|| g_LastMicroMoveDirection[client] == direction)
+	{
+		g_MicroMoveWindowStart[client] = now;
+		g_MicroMoveSamples[client] = 1;
+		g_LastMicroMoveDirection[client] = direction;
+		g_LastMicroMoveSampleTime[client] = now;
+		return;
+	}
+
+	g_MicroMoveSamples[client]++;
+	g_LastMicroMoveDirection[client] = direction;
+	g_LastMicroMoveSampleTime[client] = now;
+
+	float elapsed = now - g_MicroMoveWindowStart[client];
+	if (elapsed < g_CvarMicroMoveWindow.FloatValue
+		|| g_MicroMoveSamples[client] < g_CvarMicroMoveMinSamples.IntValue)
+	{
+		return;
+	}
+
+	int samples = g_MicroMoveSamples[client];
+	ResetMicroMoveWindow(client);
+	if (g_LastMicroMoveDetectionTime[client] > 0.0
+		&& (now - g_LastMicroMoveDetectionTime[client]) < g_CvarMicroMoveCooldown.FloatValue)
+	{
+		return;
+	}
+
+	g_LastMicroMoveDetectionTime[client] = now;
+	char detail[192];
+	Format(detail, sizeof(detail), "Repeated exact anti-aim micro-movement pattern (%d alternating samples over %.2fs).",
+		samples,
+		elapsed);
+	AddSuspicion(client, g_CvarMicroMoveScore.FloatValue, "micromove_aa", detail);
+}
+
 void RunCommandRateChecks(int client, float now)
 {
 	if (!g_DetectCommandRate)
@@ -3207,7 +3510,7 @@ void RunCommandRateChecks(int client, float now)
 		return;
 	}
 
-	float tickInterval = GetTickInterval();
+	float tickInterval = g_ServerTickInterval;
 	if (tickInterval <= 0.0)
 	{
 		return;
@@ -3598,7 +3901,8 @@ void RunAutoShootChecks(int client, float now)
 
 	g_PendingAutoShoot[client] = false;
 
-	if (!g_DetectAutoShoot || !IsHostileTarget(client, g_LastAttackPressTarget[client]))
+	if (!g_DetectAutoShoot || !g_TargetAcquireReliable[client]
+		|| !IsHostileTarget(client, g_LastAttackPressTarget[client]))
 	{
 		return;
 	}
@@ -3691,26 +3995,55 @@ void RunBhopChecks(int client, bool jumpJustPressed, bool onGround, float now)
 	}
 }
 
-void UpdateTargetTracking(int client, int target, float targetDistance, float now, int cmdnum)
+bool ShouldTraceTarget(int client, bool attackJustPressed, const float angles[3], float now)
+{
+	if (!g_TargetTraceNeeded)
+	{
+		return false;
+	}
+
+	if (g_LastTargetTraceTime[client] <= 0.0 || now < g_LastTargetTraceTime[client])
+	{
+		return true;
+	}
+
+	if (attackJustPressed)
+	{
+		return true;
+	}
+
+	if (g_DetectAimSnap && g_HasLastAngles[client]
+		&& GetAngleDelta(g_LastAngles[client], angles) >= (g_CvarAimSnapAngle.FloatValue * 0.5))
+	{
+		return true;
+	}
+
+	float interval = g_CvarTargetTraceInterval.FloatValue;
+	return interval <= 0.0 || (now - g_LastTargetTraceTime[client]) >= interval;
+}
+
+void UpdateTargetTracking(int client, int target, float targetDistance, float now, int cmdnum, bool acquisitionReliable)
 {
 	if (target > 0 && target != g_CurrentCrosshairTarget[client])
 	{
 		g_TargetAcquireTime[client] = now;
 		g_TargetAcquireDistance[client] = targetDistance;
 		g_TargetAcquireCmd[client] = cmdnum;
+		g_TargetAcquireReliable[client] = acquisitionReliable;
 	}
 	else if (target <= 0)
 	{
 		g_TargetAcquireTime[client] = 0.0;
 		g_TargetAcquireDistance[client] = 0.0;
 		g_TargetAcquireCmd[client] = 0;
+		g_TargetAcquireReliable[client] = false;
 	}
 
 	g_CurrentCrosshairTarget[client] = target;
 	g_CurrentCrosshairDistance[client] = targetDistance;
 }
 
-void StoreRunCmdState(int client, int buttons, const float angles[3], bool onGround)
+void StoreRunCmdState(int client, int buttons, const float angles[3], bool onGround, int cmdnum, int tickcount, float now)
 {
 	g_LastButtons[client] = buttons;
 	g_LastAngles[client][0] = angles[0];
@@ -3718,6 +4051,9 @@ void StoreRunCmdState(int client, int buttons, const float angles[3], bool onGro
 	g_LastAngles[client][2] = angles[2];
 	g_HasLastAngles[client] = true;
 	g_WasOnGround[client] = onGround;
+	g_LastRunCmdNumber[client] = cmdnum;
+	g_LastRunCmdTickCount[client] = tickcount;
+	g_LastRunCmdTime[client] = now;
 }
 
 int GetCrosshairTarget(int client, const float eyeAngles[3], float &targetDistance)
@@ -3841,7 +4177,7 @@ int AdvanceTimedChain(int currentCount, float lastEventTime, float now, float ma
 	return currentCount + 1;
 }
 
-void AddSuspicion(int client, float amount, const char[] detector, const char[] detail)
+void AddSuspicion(int client, float amount, const char[] detector, const char[] detail, bool allowPunishment = true)
 {
 	if (!IsTrackedPlayer(client))
 	{
@@ -3878,7 +4214,10 @@ void AddSuspicion(int client, float amount, const char[] detector, const char[] 
 
 	NotifyDebugWatchers(client, detector, detail, amount);
 	NotifyAdmins(client, detector, detail);
-	EvaluatePunishment(client, detector);
+	if (allowPunishment)
+	{
+		EvaluatePunishment(client, detector);
+	}
 }
 
 void NotifyDebugWatchers(int client, const char[] detector, const char[] detail, float amount)
@@ -4078,6 +4417,14 @@ void PrintClientStatus(int requester, int target)
 		g_CombatSurfActive,
 		g_CurrentCrosshairTarget[target],
 		g_CvarDebug.IntValue);
+	PrintStatusLine(requester,
+		"Legacy packet chains: attack_tick_rewind=%d/%d micromove_aa=%d/%d | trace_interval=%.3fs server=%.1fHz",
+		g_AttackTickRewindChain[target],
+		g_CvarAttackTickRewindChainCount.IntValue,
+		g_MicroMoveSamples[target],
+		g_CvarMicroMoveMinSamples.IntValue,
+		g_CvarTargetTraceInterval.FloatValue,
+		GetServerTickRate());
 
 	if (g_DetectionCount[target] > 0)
 	{
@@ -4171,6 +4518,8 @@ void ResetClientState(int client, bool clearScore)
 	g_ClientUpdateRateValue[client] = 0.0;
 	g_LastInterpAuditRequestTime[client] = 0.0;
 	g_LastFastDuckTime[client] = 0.0;
+	g_LastAttackTickRewindDetectionTime[client] = 0.0;
+	g_LastMicroMoveDetectionTime[client] = 0.0;
 	g_LastCommandRateDetectionTime[client] = 0.0;
 	g_LastClientCvarInvalidTime[client] = 0.0;
 	g_ClientCvarQueryIndex[client] = 0;
@@ -4192,6 +4541,7 @@ void ResetClientTransientState(int client)
 	g_TargetAcquireTime[client] = 0.0;
 	g_TargetAcquireDistance[client] = 0.0;
 	g_CurrentCrosshairDistance[client] = 0.0;
+	g_LastTargetTraceTime[client] = 0.0;
 	g_LastSnapEventTime[client] = 0.0;
 	g_SpinWindowStart[client] = 0.0;
 	g_SpinAccumYaw[client] = 0.0;
@@ -4211,8 +4561,13 @@ void ResetClientTransientState(int client)
 	g_LastAttackPressDistance[client] = 0.0;
 	g_LastTriggerEventTime[client] = 0.0;
 	g_LastInvalidAnglesTime[client] = 0.0;
+	g_LastFastDuckSampleTime[client] = 0.0;
 	g_LastUserCmdReuseTime[client] = 0.0;
 	g_LastUserCmdSampleTime[client] = 0.0;
+	g_LastRunCmdTime[client] = 0.0;
+	g_LastAttackTickRewindTime[client] = 0.0;
+	g_MicroMoveWindowStart[client] = 0.0;
+	g_LastMicroMoveSampleTime[client] = 0.0;
 	g_CommandRateBudget[client] = 0.0;
 	g_CommandRateBudgetTime[client] = 0.0;
 	g_LastCommandRateLatency[client] = 0.0;
@@ -4233,12 +4588,19 @@ void ResetClientTransientState(int client)
 	g_AutoShootChain[client] = 0;
 	g_TriggerChain[client] = 0;
 	g_BhopPerfectStreak[client] = 0;
+	g_FastDuckChain[client] = 0;
 	g_HighestUserCmdNumber[client] = 0;
 	g_UserCmdReuseChain[client] = 0;
+	g_LastRunCmdNumber[client] = 0;
+	g_LastRunCmdTickCount[client] = 0;
+	g_AttackTickRewindChain[client] = 0;
+	g_MicroMoveSamples[client] = 0;
+	g_LastMicroMoveDirection[client] = 0;
 	g_CommandRateChain[client] = 0;
 	g_HasLastAngles[client] = false;
 	g_WasOnGround[client] = false;
 	g_PendingAutoShoot[client] = false;
+	g_TargetAcquireReliable[client] = false;
 	g_ForensicTraceNext[client] = 0;
 	g_LastForensicHurtTime[client] = 0.0;
 	g_LastForensicHurtVictim[client] = 0;

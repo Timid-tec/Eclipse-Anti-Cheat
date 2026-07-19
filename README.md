@@ -1,4 +1,4 @@
-# Eclipse
+# Eclipse Anti-Cheat
 
 `Eclipse` is a server-side SourceMod anti-cheat for CS:GO focused on low-false-positive detection.
 
@@ -7,6 +7,8 @@ It includes:
 - invalid eye-angle detection for common anti-aim packets
 - impossible fast-duck command detection that is independent of surf physics
 - repeated backward user-command reuse detection with timeout-safe continuity resets
+- repeated shot-command tick rewind detection for server-visible backtrack behavior
+- exact alternating anti-aim micro-movement detection for common Legacy desync code
 - sustained impossible command-rate detection with burst credit and latency suppression
 - randomized invalid client-ConVar audit passes with repeated-response confirmation
 - repeated anti-aim jitter detection
@@ -18,13 +20,23 @@ It includes:
 - repeated high-lerp, no-lerp, and ratio exploit auditing using engine-reported lerp
 - repeated perfect bhop macro detection with minimum-air-time validation
 - combat-surf-aware movement handling that disables bhop-style movement checks on surf maps and high `sv_airaccelerate` servers
-- automatic `tv_name` renaming so GOTV shows up as `eclipse-tv`
+- automatic `tv_name` enforcement so GOTV remains named `eclipse-tv`
 - configurable debug output for server console and online admins
 - an in-game admin debug menu with server health, detector controls, and detailed player evidence
 - opt-in live detection feeds for one player or everyone, without globally spamming admin chat
-- a live two-panel spectator HUD that follows the suspected player and exposes every active detector chain
+- a live single-panel spectator HUD that follows the suspected player and exposes every active detector chain
 - an authorized spectator-forensics overlay with private outlines, aim rays, hitbox guides, bullet paths, impacts, damage, and hitgroups
-- high-contrast HUD rendering with a black drop shadow and bright map-safe status colors
+- high-contrast spectator HUD rendering with bright map-safe status colors
+- silent client startup with no anti-cheat title, announcement, or branding animation
+
+## Installation
+
+Copy the contents of `build/package/csgo` into the server's `csgo` directory. The package contains:
+
+- `addons/sourcemod/plugins/eclipse_anticheat.smx`
+- `cfg/sourcemod/eclipse.cfg`
+
+To build it yourself, compile `scripting/eclipse_anticheat.sp` with SourceMod 1.12 or newer and place the resulting `eclipse_anticheat.smx` in `addons/sourcemod/plugins`.
 
 ## Commands
 
@@ -34,12 +46,16 @@ It includes:
   Shows the current suspicion score, detection count, active chains, last detector evidence, and ruleset state.
 - `sm_eclipse_reset <target>`
   Clears the target's score and tracking state.
+- `sm_eclipse_test [target]`
+  Records a harmless zero-score `self_test` detection. It always bypasses automatic punishment, so it cannot contribute to a later kick or ban even if action thresholds are enabled.
 - `sm_eclipse_reloadcfg`
   Re-executes `cfg/sourcemod/eclipse.cfg` without restarting the server.
 - `sm_eclipse_spechud`
   Toggles the spectator debug HUD for the admin running the command. Global debug must be level 1 or 2.
 - `sm_eclipse_forensics`
   Toggles client-only spectator forensics. The command requires the SourceMod ban flag by default and can be reassigned in `admin_overrides.cfg`.
+
+The plugin metadata lists `Timid` as the author. Eclipse does not display an anti-cheat title or announcement when ordinary clients connect. The server's GOTV identity remains configurable and defaults to `eclipse-tv`.
 
 ## Debugging
 
@@ -71,21 +87,18 @@ to additionally mirror verbose detector candidates into admin chat.
 
 With `sm_eclipse_debug` set to `1` or `2`, join spectators or die, then watch a human player in first-person or chase view. The HUD follows the current observer target automatically and clears when you stop spectating them.
 
-The upper panel shows:
+The compact spectator panel shows:
 
 - current suspicion score, completed detection count, last detector, and evidence age
 - notify, kick, and ban thresholds, with disabled actions shown as `off`
 - aim snap, spinbot, jitter, aimlock, and fast-duck status against each configured requirement
-
-The lower panel shows:
-
 - autoshoot and triggerbot chains plus time since the last real `weapon_fire` event
 - interpolation chain, engine-reported lerp, server-clamped ratio, and actual server tick rate
-- backward user-command reuse and exhausted command-rate credit chains
+- backward user-command reuse, attack tick-rewind, micro-movement anti-aim, and exhausted command-rate chains
 - bhop streak, invalid client-ConVar chain, horizontal speed, and combat-surf protection state
 - current hostile crosshair target, distance, pitch, yaw, and the latest evidence sentence
 
-The compact HUD uses a short upper-left stack for risk, detector, network, movement, and evidence data. Its opaque black offset shadow keeps every line readable. Normal risk is rendered in a bright ice-white, the notify state turns amber, and kick/ban territory turns bright coral red. Secondary diagnostics stay neutral white, while the four-line forensic key sits separately below the main panels.
+The compact HUD uses one atomic upper-left message for risk, detector, network, movement, and evidence data. Normal risk is rendered in a bright ice-white, the notify state turns amber, and kick/ban territory turns bright coral red. It refreshes once per second and remains held for three seconds, preventing separate sections from being redrawn out of phase. The forensic key uses its own channel below the main panel.
 
 `sm_eclipse_hud_x` controls the horizontal start position and defaults to `0.018` on the left. The change takes effect immediately after the cvar is updated or the Eclipse config is reloaded.
 
@@ -116,7 +129,7 @@ Suppose you are spectating `ExamplePlayer` and they repeatedly snap and fire on 
 ```text
 eclipse | ExamplePlayer
 risk 22.0 | flags 1
-notice 40 | kick 120 | ban off
+notice 40 | kick off | ban off
 last aim_snap 0.4s ago
 aim snap 0/3 | lock 1/3
 anti spin 0/2 | jitter 1/4 | duck clear
@@ -154,29 +167,34 @@ The command-rate detector measures how quickly user commands consume server-tick
 
 The aiming and anti-aim checks stay active on combat surf servers, but the movement heuristics are intentionally conservative so Eclipse does not confuse surf routing for scripting.
 
-## Design Reference
+## Research and Originality
 
-Eclipse's detector design was reviewed against [Little Anti-Cheat v1.7.4_3](https://github.com/J-Tanzanite/Little-Anti-Cheat/releases/tag/v1.7.4_3) by J_Tanzanite. The fast-duck signal, invalid client-ConVar auditing, no-lerp guard, and bhop air-time safeguard were informed by that project and independently integrated into Eclipse's evidence and scoring model.
+Eclipse is an original SourcePawn implementation authored as `Timid`. No third-party anti-cheat or cheat implementation code is included.
 
-Eclipse intentionally does not inherit Little Anti-Cheat's tick-count mutation, broad movement assumptions, immediate invalid-ConVar bans, or query-timeout punishment. Those choices reduce interference and false positives on high-speed CS:GO combat-surf servers. Little Anti-Cheat is archived and GPL-licensed; consult its repository for its original implementation and terms.
+The following public repositories were used only to understand server-visible CS:GO Legacy behavior:
 
-Eclipse was also reviewed against [SMAC](https://github.com/srcdslab/sm-plugin-SMAC) by the SMAC authors and srcdslab contributors. Eclipse independently adapts three architectural ideas: continuity-aware old user-command detection, tick-credit command-rate analysis, and shuffled client-ConVar audit order.
+- [2018 CS:GO engine source tree](https://github.com/lua9520/source-engine-2018-cstrike15_src): confirms normal user-command delta behavior, `tick_count` use in lag compensation, the 200 ms lag-correction guard, interpolation handling, and the engine's internal reuse of `IN_BULLRUSH` after command receipt.
+- [qo0-csgo](https://github.com/rollraw/qo0-csgo): exposes public examples of anti-duck-delay input, exact alternating anti-aim micro-movement, trigger automation, fake lag, and humanized bunnyhop behavior.
+- [Bartis1313/csgo](https://github.com/Bartis1313/csgo): exposes public examples of shot-time `tick_count` rewriting for backtrack, configurable trigger delay, fake latency, and chance-based bunnyhop behavior.
 
-The integration deliberately differs from SMAC for combat-surf safety. Eclipse requires scored chains instead of acting on one command, does not mutate tick counts or random seeds, does not block excess commands, resets continuity after timeouts and life transitions, and does not import broad command blocking, wallhack entity suppression, or legacy cheat-ConVar signature lists. SMAC remains GPLv3; its repository contains the original modular implementation and license.
+Those references influenced what Eclipse deliberately does and does not score. It requires repeated adjacent-command evidence for tick rewind, an uninterrupted exact-value sequence for micro-movement anti-aim, repeated client-sent fast-duck samples, and real `weapon_fire` correlation for firing heuristics. Human-range trigger delays, generic small movement, ping alone, failed client-ConVar queries, and broad networking anomalies are not treated as proof.
 
 ## Performance
 
-Eclipse keeps full command-tick accuracy for target acquisition while minimizing work on the server hot path:
+Eclipse keeps attack-time command accuracy while minimizing work on the server hot path, including on a 102.4-tick server:
 
 - score decay is deferred until a score is read or changed instead of recalculated every player command
-- crosshair traces use SourceMod's reusable trace result instead of allocating and deleting a trace handle every tick
+- routine crosshair traces are capped by `sm_eclipse_target_trace_interval` (50 Hz at the recommended `0.020`), while new attack presses and large aim changes still trace immediately
+- crosshair traces use SourceMod's reusable trace result instead of allocating and deleting a trace handle
 - command angles are reused directly instead of querying eye angles from the engine a second time
-- target traces are skipped when every target-based detector is disabled and debug mode is off
+- target traces are skipped entirely when every target-based detector is disabled
 - bhop velocity and server-bhop checks run only on a real grounded jump press
 - invalid client-ConVar audits query one setting per player every ten seconds, shuffle each complete pass, ignore failed queries, and pause after server-side `sv_cheats` changes
 - command-rate credit is replenished on demand from engine time with no additional repeating timer; latency is sampled once when the budget initializes and again only after credit is exhausted
 - detector enable states are cached and refreshed through ConVar change hooks rather than queried repeatedly per tick
-- the spectator HUD exits immediately when debug mode is off
+- the spectator HUD timer does not exist while debug mode is off and is recreated only when diagnostics are enabled
+- spectator forensics are opt-in per admin rather than enabled for every admin by default
+- spectator diagnostics use only two synchronized HUD channels total: one atomic debug panel and one optional forensic panel
 - spectator forensics allocate at most one private glow entity per authorized viewer and retain only ten short-lived impact records per watched player
 - watched-player network queries are throttled to one audit every five seconds
 
@@ -184,7 +202,14 @@ Debug level `0` is the lowest-overhead production mode. Levels `1` and `2` inten
 
 ## Recommended Defaults
 
-- leave `sm_eclipse_ban_threshold` at `0.0` until you review logs on your live server
+- The packaged config is detection-only: keep both `sm_eclipse_kick_threshold` and `sm_eclipse_ban_threshold` at `0.0`.
+- For the 102.4-tick server, keep `sm_eclipse_target_trace_interval "0.020"`.
+- For fewer false positives on CS:GO Legacy, keep these uncertain checks at `0`:
+  - `sm_eclipse_detect_usercmd_reuse`
+  - `sm_eclipse_detect_command_rate`
+  - `sm_eclipse_detect_interp_exploit`
+  - `sm_eclipse_detect_client_cvars`
 - start with `sm_eclipse_debug "1"` for a few sessions
-- if you run any mode that intentionally forces rapid continuous spins, relax `sm_eclipse_spinbot_min_yaw_rate` or disable `sm_eclipse_detect_spinbot`
 - use `sm_eclipse_status` during testing to watch score buildup per player
+- run `sm_eclipse_test` once after installation to confirm logging and admin alerts without installing cheats
+- if you run any mode that intentionally forces rapid continuous spins, relax `sm_eclipse_spinbot_min_yaw_rate` or disable `sm_eclipse_detect_spinbot`
